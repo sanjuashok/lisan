@@ -9,6 +9,12 @@ import FoundationModels
 #endif
 
 actor SpeechService {
+    private let openRouter: OpenRouterClient
+
+    init(openRouter: OpenRouterClient = OpenRouterClient()) {
+        self.openRouter = openRouter
+    }
+
     #if !VOICEBAR_PREVIEW
     private var manager: AsrManager?
     #endif
@@ -55,7 +61,31 @@ actor SpeechService {
         #endif
     }
 
-    func clean(_ transcript: String, intelligent: Bool, instructions: String) async -> String {
+    struct CleanupResult {
+        let text: String
+        let notice: String?
+    }
+
+    func postProcess(_ transcript: String, intelligent: Bool, instructions: String,
+                     remoteInstructions: String? = OpenRouterPreferences.activeInstructions()) async throws -> CleanupResult {
+        try Task.checkCancellation()
+        var notice: String?
+        if let remoteInstructions, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            do {
+                let text = try await openRouter.edit(transcript, instructions: remoteInstructions)
+                return CleanupResult(text: text, notice: nil)
+            } catch {
+                try Task.checkCancellation()
+                let detail = (error as? OpenRouterError)?.localizedDescription ?? "Couldn’t reach OpenRouter."
+                notice = "Used local cleanup. " + detail
+            }
+        }
+        let text = await clean(transcript, intelligent: intelligent, instructions: instructions)
+        try Task.checkCancellation()
+        return CleanupResult(text: text, notice: notice)
+    }
+
+    private func clean(_ transcript: String, intelligent: Bool, instructions: String) async -> String {
         let fallback = BasicCleanup.clean(transcript)
         guard intelligent, !fallback.isEmpty else { return fallback }
         #if canImport(FoundationModels)

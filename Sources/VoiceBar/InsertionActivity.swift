@@ -14,9 +14,8 @@ final class InsertionActivity {
     init(shortcut: WakeShortcut) {
         let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         let receive: (NSEvent) -> Void = { [weak self] event in
-            // Holding Control–Option–Space can emit repeated space keyDowns.
-            if event.type == .keyDown, event.isARepeat, shortcut == .controlOptionSpace,
-               event.keyCode == 49, event.modifierFlags.contains([.control, .option]) { return }
+            if event.type == .keyDown, event.isARepeat, event.keyCode == shortcut.keyCode,
+               ShortcutModifiers(event.modifierFlags).isSuperset(of: shortcut.modifiers) { return }
             self?.changed = true
         }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: receive)

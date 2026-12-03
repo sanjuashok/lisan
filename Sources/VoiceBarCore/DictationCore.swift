@@ -6,13 +6,6 @@ public enum BarPhase: Equatable {
     public var expanded: Bool { self != .idle }
 }
 
-public enum WakeShortcut: String, CaseIterable, Identifiable {
-    case function, controlOptionSpace
-    public var id: String { rawValue }
-    public var title: String { self == .function ? "Fn / Globe" : "Control–Option–Space" }
-    public var badge: String { self == .function ? "Fn" : "⌃⌥␣" }
-}
-
 /// Emits one transition per hold, regardless of key repeat or unrelated events.
 public struct HoldTracker {
     public private(set) var isHeld = false
@@ -21,34 +14,6 @@ public struct HoldTracker {
         guard pressed != isHeld else { return nil }
         isHeld = pressed
         return pressed
-    }
-}
-
-public enum WakeKeyEvent { case flagsChanged, keyDown, keyUp }
-
-public struct ShortcutRecognizer {
-    private var hold = HoldTracker()
-    private var spaceDown = false
-    public init() {}
-    public mutating func reset() { hold = HoldTracker(); spaceDown = false }
-    public mutating func receive(_ event: WakeKeyEvent, keyCode: Int64, function: Bool,
-                                 control: Bool, option: Bool, shortcut: WakeShortcut) -> Bool? {
-        if keyCode == 49 {
-            if event == .keyDown { spaceDown = true }
-            if event == .keyUp { spaceDown = false }
-        }
-        switch shortcut {
-        case .function:
-            // Reconcile a held Fn when any modifier event reports it released.
-            // macOS need not report that transition with the original key code.
-            // Starting still requires the physical Globe key, excluding arrows.
-            if event == .flagsChanged && !function { return hold.update(pressed: false) }
-            // Arrow/function keys can carry the Fn flag without the Globe key being held.
-            guard event == .flagsChanged && keyCode == 63 else { return nil }
-            return hold.update(pressed: function)
-        case .controlOptionSpace:
-            return hold.update(pressed: spaceDown && control && option)
-        }
     }
 }
 

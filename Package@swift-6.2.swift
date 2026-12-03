@@ -17,14 +17,15 @@ let package = Package(
     dependencies: dependencies,
     targets: [
         .target(name: "VoiceBarCore"),
+        .target(name: "AudioInputTap"),
         .executableTarget(
             name: "VoiceBar",
-            dependencies: [.target(name: "VoiceBarCore")] + (preview ? [] : [.product(name: "FluidAudio", package: "FluidAudio")]),
+            dependencies: [.target(name: "VoiceBarCore"), .target(name: "AudioInputTap")] + (preview ? [] : [.product(name: "FluidAudio", package: "FluidAudio")]),
             resources: [.copy("Brand")],
             swiftSettings: preview ? [.define("VOICEBAR_PREVIEW")] : []
         ),
         .executableTarget(name: "VoiceBarCoreTests", dependencies: ["VoiceBarCore"], path: "Tests/VoiceBarCoreTests"),
-        .testTarget(name: "ShortcutMonitorTests", dependencies: ["VoiceBar"])
+        .testTarget(name: "ShortcutMonitorTests", dependencies: ["VoiceBar", "AudioInputTap"])
     ],
     swiftLanguageModes: [.v5]
 )

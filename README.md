@@ -8,7 +8,7 @@ The name is inspired by *Dune*: **lisan** means “tongue” or “voice.” The
 
 lisan is a small Mac app that turns your speech into text in the app you are using. A tiny orange bar near the bottom of your screen expands while you speak, then shrinks when your text is inserted. It stays out of the way and does not take focus away from your work.
 
-Speech recognition and text cleanup happen on your Mac. After the initial downloads, you can dictate without an internet connection. No account, subscription, or separate AI server is needed.
+Speech recognition runs on your Mac. Text cleanup also runs locally by default, so you can dictate offline after the initial downloads. You can optionally use your own OpenRouter key and editing instructions for text cleanup.
 
 ## Minimum system requirements
 
@@ -16,7 +16,7 @@ Speech recognition and text cleanup happen on your Mac. After the initial downlo
 | --- | --- |
 | Mac | **Apple Silicon: M1 or newer.** The current build does not support Intel Macs. |
 | macOS | **macOS 14 Sonoma or later** for dictation and basic text cleanup. |
-| Intelligent cleanup | **macOS 26 or later**, with Apple Intelligence enabled and its model available on your Mac. |
+| On-device intelligent cleanup | **macOS 26 or later**, with Apple Intelligence enabled and its model available on your Mac. |
 | Free space | Allow about **3 GB for the speech model setup**. Xcode and Apple Intelligence downloads need additional space. |
 | Microphone | A working built-in or external microphone. |
 | Internet | Needed to install and download the speech model the first time. Dictation works offline afterward. |
@@ -100,7 +100,11 @@ The default is **Fn / Globe**, usually near the lower-left corner of your keyboa
 
 For this shortcut, open **System Settings → Keyboard** and set **Press 🌐 key to** to **Do Nothing**. Turn off any macOS Dictation shortcut that uses the same key.
 
-You can instead choose **Control–Option–Space** under **Hold to dictate** in lisan Settings. Hold all three keys together to speak, then release them.
+Under **Settings → Hold to dictate**, add or change a shortcut and press the keys you want to use. You can keep two shortcuts, for example Fn and Control–Option–Space. Hold either one to speak and release it to finish.
+
+### Run an action while holding a shortcut
+
+Under **Settings → Shortcut actions**, assign an additional key to an app or a workflow from Apple’s Shortcuts app. For example, assign **S** to **Slack.app**. Hold a dictation shortcut, tap **S**, then release the shortcut. Lisan discards that recording and opens Slack. Enable Accessibility for global actions to work while another app has focus.
 
 ## Dictate into an app
 
@@ -125,7 +129,9 @@ Timestamps use the local time zone at capture, for example **NOV 24, 2026 · 11:
 
 ## Text cleanup
 
-Text cleanup runs on your Mac. Intelligent cleanup requires macOS 26 or later and available Apple Intelligence; otherwise, basic punctuation and filler-word cleanup is used. Cleanup controls are no longer shown in Settings, and existing saved preferences continue to apply. Its wording can vary, so review important text before sending it.
+Local cleanup uses Apple Intelligence when available and basic punctuation and filler-word cleanup otherwise. Existing local cleanup preferences continue to apply.
+
+For custom editing through OpenRouter, open **Settings → Post-processing**, enter your API key, save it to Keychain, and enable OpenRouter. Enter instructions such as “Write Lisan when I say ‘Lisa on’. Keep everything else in my words.” Each dictation sends the transcript and editing instructions to OpenRouter and its model provider. Requests use your OpenRouter account. If the service is unavailable, Lisan falls back to local cleanup and displays the reason in Settings. Turn off OpenRouter at any time to return to offline cleanup.
 
 ## If something does not work
 
@@ -160,7 +166,7 @@ Editors that do not expose a text cursor use a normal clipboard paste. Keep the 
 
 ## Privacy and current limits
 
-Audio is held temporarily in memory and discarded after dictation. Speech recognition and cleanup run on your Mac. lisan does not upload audio. Cleanup preferences are saved locally; the last dictation transcript is kept in memory until replaced or the app quits. Notes persist as text in Lisan's local archive and in the selected Markdown file. If you select a cloud-synced folder, that folder's sync service handles the file.
+Audio is held in memory, transcribed on your Mac, and discarded after dictation. Only the optional OpenRouter cleanup sends transcript text and editing instructions to an external service. Cleanup preferences are saved locally. The last dictation transcript is kept in memory until replaced or the app quits. Notes persist as text in Lisan's local archive and in the selected Markdown file. If you select a cloud-synced folder, that folder's sync service handles the file.
 
 lisan temporarily uses your clipboard to insert text, then restores its previous contents unless you or another app changed the clipboard in the meantime.
 

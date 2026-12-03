@@ -68,10 +68,11 @@ After installing the new build, manually check TextEdit, the ChatGPT desktop com
 ## Architecture
 
 - **VoiceBarCore:** shortcut recognition, cleanup prompt construction, basic cleanup, selection snapshots, and bar geometry.
-- **VoiceBar:** AppKit/SwiftUI overlay and settings, a passive session keyboard listener with paired native local/global fallback monitors, AVAudioEngine recording, FluidAudio inference, Foundation Models cleanup, Accessibility-based target validation, and paste delivery. Keyboard callbacks queue work so target inspection and microphone startup do not block event delivery. Resetting the listener invalidates pending events.
-- **Tests:** a standalone regression runner that works without XCTest.
+- **VoiceBar** handles the overlay, settings, local FluidAudio inference, cleanup, text insertion, and shortcut actions. The keyboard listener requests an active event tap when it needs to consume a configured key. It can observe modifier holds with a passive tap or native monitors. Keyboard callbacks defer microphone startup, focus checks, and action execution.
+- **AudioInputTap** starts capture with the current microphone format and translates AVFAudio exceptions into recoverable errors. Capture startup logs hardware and bus formats under subsystem `app.lisan.mac`, category `Microphone`.
+- **Tests** include a standalone core regression runner and native XCTest coverage for audio startup, keyboard events, action bindings, and OpenRouter processing.
 
-Models remain loaded between dictations for lower latency; no microphone capture runs while idle. Settings, the notes destination, and cleanup preferences are stored in local user defaults. Ordinary dictation transcripts remain in memory until replaced, cleared, or the app quits. Notes persist separately as described below.
+Models remain loaded between dictations. Each recording gets a new audio engine. UserDefaults stores shortcut bindings, the notes destination, and cleanup preferences. Keychain stores the optional OpenRouter credential. When remote cleanup is enabled, the app sends the transcript and editing instructions to OpenRouter. Notes persist locally as described below.
 
 ## Notes
 

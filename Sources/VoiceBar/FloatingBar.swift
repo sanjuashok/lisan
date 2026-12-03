@@ -97,7 +97,7 @@ struct VoiceBarView: View {
                         .help(state.savingAsNote ? "This dictation will be saved as a note" : "Save as note instead of typing into the focused field")
                         .accessibilityLabel(state.savingAsNote ? "Saving as note" : "Save as note")
                     }
-                    Text(state.shortcut.badge)
+                    Text((state.activeShortcut ?? state.shortcut).badge)
                         .font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 2)
                         .background(cream.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))

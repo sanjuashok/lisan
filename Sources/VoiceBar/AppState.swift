@@ -5,6 +5,7 @@ import VoiceBarCore
 @MainActor
 final class AppState: ObservableObject {
     let notes: NoteStore
+    let shortcutActions = ShortcutActionStore()
     @Published var selectedTab: AppTab = .notes
     @Published var savingAsNote = false
     @Published var canChooseNote = false
@@ -16,9 +17,13 @@ final class AppState: ObservableObject {
     @Published var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "enabled") }
     }
-    @Published var shortcut = WakeShortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .function {
-        didSet { UserDefaults.standard.set(shortcut.rawValue, forKey: "shortcut") }
+    @Published var shortcuts = WakeShortcut.load() {
+        didSet { WakeShortcut.save(shortcuts) }
     }
+    var shortcut: WakeShortcut { shortcuts.first ?? .function }
+    @Published var activeShortcut: WakeShortcut?
+    @Published var canSuppressGlobalKeys = false
+    @Published var lastCleanupNotice: String?
     @Published var smartCleanup = UserDefaults.standard.object(forKey: "smartCleanup") as? Bool ?? true {
         didSet { UserDefaults.standard.set(smartCleanup, forKey: "smartCleanup") }
     }
@@ -37,6 +42,7 @@ final class AppState: ObservableObject {
     @Published var restarting = false
     @Published var shortcutAvailable = false
     @Published var lastShortcutEvent = "No shortcut press detected yet."
+    @Published var lastActionEvent = ""
     @Published var recentModifierEvents: [String] = []
     @Published var shortcutTestActive = false
     @Published var lastLatency: Double?

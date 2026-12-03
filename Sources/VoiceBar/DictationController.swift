@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import OSLog
 import VoiceBarCore
 
 @MainActor
@@ -21,6 +22,8 @@ final class DictationController {
     private var capturedAt = Date()
     private var captureTimeZone = TimeZone.current
     private var insertionTestActive = false
+    private let shortcutLog = Logger(subsystem: "app.lisan.mac", category: "Shortcuts")
+    private var listenerHealthTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
     init(state: AppState) {
@@ -32,13 +35,20 @@ final class DictationController {
             self.state.amplitude = amplitude
         }
         keyboard.onHold = { [weak self] held, scope in
+            guard let self else { return }
             let origin = scope == .system ? "System shortcut" : scope == .global ? "Global shortcut" : "Shortcut inside lisan"
             let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "Unknown app"
             let time = Date().formatted(date: .omitted, time: .standard)
-            self?.state.lastShortcutEvent = "\(origin) detected: \(held ? "holding" : "released") in \(app) at \(time)."
-            if held { self?.begin() } else { self?.finish() }
+            self.state.lastShortcutEvent = "\(origin) detected: \(held ? "holding" : "released") in \(app) at \(time)."
+            if held {
+                self.state.activeShortcut = self.keyboard.deliveredShortcut
+                self.begin()
+            } else {
+                self.finish()
+            }
         }
         keyboard.onCancel = { [weak self] in self?.cancel() }
+        keyboard.onAction = { [weak self] key in self?.runShortcutAction(key) }
         keyboard.onModifierEvent = { [weak self] key, function, scope in
             guard let self else { return }
             // Keep only modifier metadata in memory, never typed characters.
@@ -54,9 +64,15 @@ final class DictationController {
             else { self.refreshPermissions() }
             self.bar.setVisible(enabled)
         }.store(in: &subscriptions)
-        state.$shortcut.sink { [weak self] shortcut in
-            self?.keyboard.reset()
-            self?.keyboard.shortcut = shortcut
+        state.$shortcuts.sink { [weak self] shortcuts in
+            guard let self else { return }
+            self.keyboard.shortcuts = shortcuts
+            self.state.canSuppressGlobalKeys = self.keyboard.canSuppressGlobalKeys
+        }.store(in: &subscriptions)
+        state.shortcutActions.$actions.sink { [weak self] actions in
+            guard let self else { return }
+            self.keyboard.actionKeys = Set(actions.map(\.keyCode))
+            self.state.canSuppressGlobalKeys = self.keyboard.canSuppressGlobalKeys
         }.store(in: &subscriptions)
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.bar.position(on: NSScreen.main) }
@@ -66,9 +82,27 @@ final class DictationController {
                 MainActor.assumeIsolated { self?.keyboard.reset() }
             })
         }
-        observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.state.enabled, self.state.phase != .listening else { return }
+                    self.refreshPermissions(reconnect: true)
+                }
+            })
+        }
+        let healthTimer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.state.phase == .listening else { return }
+                guard let self, self.state.enabled, self.keyboard.needsRepair else { return }
+                self.refreshPermissions()
+            }
+        }
+        healthTimer.tolerance = 3
+        RunLoop.main.add(healthTimer, forMode: .common)
+        listenerHealthTimer = healthTimer
+        observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] notification in
+            Task { @MainActor in
+                guard let self, self.state.phase == .listening,
+                      self.recorder.isCurrentEngine(notification.object) else { return }
                 self.cancel()
                 self.showError("The microphone changed. Hold the shortcut again to start a new recording.",
                                barLabel: "Microphone changed. Hold again.")
@@ -79,24 +113,54 @@ final class DictationController {
         prepareModels(allowDownload: false)
     }
 
-    func refreshPermissions(showFeedback: Bool = false) {
+    func setShortcutRecording(_ recording: Bool) {
+        keyboard.isRecordingShortcut = recording
+    }
+
+    private func runShortcutAction(_ key: UInt16) {
+        guard state.enabled else { return }
+        guard let action = state.shortcutActions.actions.first(where: { $0.keyCode == key }) else { return }
+        let label = action.destination.title
+        cancel()
+        let id = sessionID
+        state.lastActionEvent = "Received action · " + label
+        shortcutLog.notice("Configured shortcut action received")
+        Task {
+            do {
+                try await state.shortcutActions.run(keyCode: key)
+                guard sessionID == id else { return }
+                state.lastActionEvent = "Launch request accepted · " + label
+            } catch {
+                guard sessionID == id else { return }
+                state.lastActionEvent = "Action failed · " + error.localizedDescription
+                shortcutLog.error("Shortcut action launch failed")
+                showError(error)
+            }
+        }
+    }
+
+    func refreshPermissions(showFeedback: Bool = false, reconnect: Bool = false) {
         state.microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         state.accessibilityGranted = AXIsProcessTrusted()
         state.inputMonitoringGranted = CGPreflightListenEventAccess()
         if state.enabled {
-            state.shortcutAvailable = keyboard.start(reinstall: showFeedback)
+            state.shortcutAvailable = keyboard.start(reinstall: showFeedback || reconnect)
         } else {
             state.shortcutAvailable = false
         }
+        state.canSuppressGlobalKeys = keyboard.canSuppressGlobalKeys
         if showFeedback {
             let time = Date().formatted(date: .omitted, time: .standard)
-            if state.microphoneGranted && state.accessibilityGranted && (state.shortcutAvailable || !state.enabled) {
+            let needsActiveKeys = state.enabled && (!state.shortcutActions.actions.isEmpty || state.shortcuts.contains { $0.keyCode != nil })
+            if state.microphoneGranted && state.accessibilityGranted && (state.shortcutAvailable || !state.enabled)
+                && (!needsActiveKeys || state.canSuppressGlobalKeys) {
                 state.permissionFeedback = "Checked at \(time). Permissions are ready.\(state.enabled ? "" : " Enable lisan from its menu to use dictation.")"
             } else {
                 var missing: [String] = []
                 if !state.microphoneGranted { missing.append("Microphone") }
                 if !state.accessibilityGranted { missing.append("Accessibility") }
                 if state.enabled && !state.shortcutAvailable { missing.append("global shortcut access") }
+                if needsActiveKeys && !state.canSuppressGlobalKeys { missing.append("active keyboard listener") }
                 state.permissionFeedback = "Checked at \(time). Still missing: \(missing.joined(separator: ", ")). Open the corresponding settings below. After changing access, restart lisan."
             }
         }
@@ -226,7 +290,7 @@ final class DictationController {
             return
         }
         do {
-            target = try insertion.capture(shortcut: state.shortcut)
+            target = try insertion.capture(shortcut: state.activeShortcut ?? state.shortcut)
             if insertionTestActive && target == nil {
                 throw VoiceBarError("Click a text field to run the insertion test.")
             }
@@ -286,7 +350,15 @@ final class DictationController {
             return
         }
         limitTask?.cancel()
-        guard let audio = recorder.stop() else { cancel(); return }
+        let audio: RecordedAudio
+        do {
+            guard let recording = try recorder.stop() else { cancel(); return }
+            audio = recording
+        } catch {
+            cancel()
+            showError(error)
+            return
+        }
         let target = self.target
         let saveAsNote = state.savingAsNote
         let noteDate = capturedAt
@@ -308,9 +380,11 @@ final class DictationController {
             do {
                 let raw = try await speech.transcribe(audio)
                 try Task.checkCancellation()
-                let cleaned = await speech.clean(raw, intelligent: intelligent, instructions: cleanupInstructions)
+                let result = try await speech.postProcess(raw, intelligent: intelligent, instructions: cleanupInstructions)
                 try Task.checkCancellation()
                 guard sessionID == id else { return }
+                state.lastCleanupNotice = result.notice
+                let cleaned = result.text
                 guard !cleaned.isEmpty else { throw VoiceBarError("No speech recognized. Try speaking closer to the microphone.") }
                 state.lastTranscript = cleaned
                 if saveAsNote {
@@ -339,6 +413,7 @@ final class DictationController {
     }
 
     func cancel() {
+        state.activeShortcut = nil
         state.shortcutTestActive = false
         insertionTestActive = false
         sessionID = UUID()
@@ -350,7 +425,7 @@ final class DictationController {
         state.phase = .idle
         state.amplitude = 0
     }
-    func shutdown() { cancel(); keyboard.stop(); setupTask?.cancel() }
+    func shutdown() { listenerHealthTimer?.invalidate(); cancel(); keyboard.stop(); setupTask?.cancel() }
     private func showInsertionResult(_ result: TextInsertion.Result) {
         switch result {
         case .inserted:

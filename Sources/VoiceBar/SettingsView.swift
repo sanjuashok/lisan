@@ -76,7 +76,7 @@ struct SettingsView: View {
                     }
                 }
 
-                section("YOUR VOICE STAYS HERE") {
+                section("SPEECH RECOGNITION") {
                     HStack(alignment: .top) {
                         Image(systemName: state.modelsReady ? "checkmark.seal.fill" : "arrow.down.circle")
                             .foregroundStyle(orange).font(.system(size: 18))
@@ -98,13 +98,34 @@ struct SettingsView: View {
                     if state.preparing { ProgressView(value: state.modelProgress).tint(orange) }
                 }
 
-                section("MAKE IT YOURS") {
-                    Picker("Hold to dictate", selection: $state.shortcut) {
-                        ForEach(WakeShortcut.allCases) { shortcut in Text(shortcut.title).tag(shortcut) }
+                section("POST-PROCESSING") {
+                    OpenRouterSettingsView()
+                    if let notice = state.lastCleanupNotice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("For Fn / Globe, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard, and turn off any conflicting Dictation shortcut. Escape cancels a recording.")
+                }
+
+                section("HOLD TO DICTATE") {
+                    WakeShortcutsView(shortcuts: $state.shortcuts, onRecordingChanged: controller.setShortcutRecording)
+                    if state.enabled && !state.canSuppressGlobalKeys && state.shortcuts.contains(where: { $0.keyCode != nil }) {
+                        Text("Shortcuts with a regular key need Accessibility access to work in other apps. Enable it, then check permissions in Troubleshooting.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if state.shortcuts.contains(.function) {
+                        Text("For Fn / Globe, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard. Escape cancels a recording.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Divider()
+                    }
+                }
+
+                section("SHORTCUT ACTIONS") {
+                    ShortcutActionSettings(store: state.shortcutActions, shortcuts: state.shortcuts)
+                    if state.enabled && !state.shortcutActions.actions.isEmpty && !state.canSuppressGlobalKeys {
+                        Text("Global shortcut actions need Accessibility access. Enable it in System Settings, then check permissions in Troubleshooting.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                section {
                     Toggle("Launch at login", isOn: $loginEnabled)
                         .onChange(of: loginEnabled) { _, enabled in
                             guard enabled != (SMAppService.mainApp.status == .enabled) else { return }
@@ -122,7 +143,7 @@ struct SettingsView: View {
 
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "lock.shield").foregroundStyle(orange)
-                    Text("Audio is kept in memory and discarded after dictation. No accounts, no servers, no audio uploads.")
+                    Text("Audio stays on this Mac. Enabling OpenRouter sends the transcript and editing instructions for post-processing.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let latency = state.lastLatency {
@@ -131,6 +152,7 @@ struct SettingsView: View {
                 DisclosureGroup("Troubleshooting") {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(state.status).textSelection(.enabled)
+                        if !state.lastActionEvent.isEmpty { Text(state.lastActionEvent).foregroundStyle(.secondary) }
                         Text(state.lastShortcutEvent).foregroundStyle(.secondary)
                         Text("Microphone: \(state.microphoneGranted ? "allowed" : "missing") · Accessibility: \(state.accessibilityGranted ? "allowed" : "missing") · Input Monitoring: \(state.inputMonitoringGranted ? "allowed" : "missing")")
                             .foregroundStyle(.secondary)

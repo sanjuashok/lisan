@@ -80,8 +80,11 @@ final class TextInsertion {
             }
         }
         guard copied else { throw VoiceBarError("Could not prepare the clipboard. Try dictating again.") }
-        guard let source = CGEventSource(stateID: .privateState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+        guard let source = CGEventSource(stateID: .privateState) else {
+            throw VoiceBarError("Could not create the paste event source. Check Accessibility access and try again.")
+        }
+        source.userData = ShortcutMonitor.pasteEventMarker
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
             throw VoiceBarError("Could not send paste. Check Accessibility access and try dictating again.")
         }

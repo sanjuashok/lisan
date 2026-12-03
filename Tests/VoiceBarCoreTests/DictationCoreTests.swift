@@ -55,35 +55,35 @@ final class DictationCoreTests {
     }
     func testPhysicalFnPressReleaseAndDuplicateDelivery() {
         var recognizer = ShortcutRecognizer()
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, function: true, control: false, option: false, shortcut: .function), true)
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, function: true, control: false, option: false, shortcut: .function))
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, function: false, control: false, option: false, shortcut: .function), false)
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, function: false, control: false, option: false, shortcut: .function))
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [.function], isRepeat: false, shortcuts: [.function]), true)
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [.function], isRepeat: false, shortcuts: [.function]))
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [], isRepeat: false, shortcuts: [.function]), false)
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [], isRepeat: false, shortcuts: [.function]))
     }
     func testArrowKeysNeverStartFnDictation() {
         var recognizer = ShortcutRecognizer()
-        XCTAssertNil(recognizer.receive(.keyDown, keyCode: 123, function: true, control: false, option: false, shortcut: .function))
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 123, function: true, control: false, option: false, shortcut: .function))
+        XCTAssertNil(recognizer.receive(.keyDown, keyCode: 123, modifiers: [.function], isRepeat: false, shortcuts: [.function]))
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 123, modifiers: [.function], isRepeat: false, shortcuts: [.function]))
     }
     func testFnReleaseWithDifferentModifierKeyCode() {
         var recognizer = ShortcutRecognizer()
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, function: true, control: false, option: false, shortcut: .function), true)
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [.function], isRepeat: false, shortcuts: [.function]), true)
         // A different modifier event must clear the hold when Fn is absent.
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 56, function: false, control: false, option: false, shortcut: .function), false)
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, function: false, control: false, option: false, shortcut: .function))
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, function: true, control: false, option: false, shortcut: .function), true)
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 56, modifiers: [], isRepeat: false, shortcuts: [.function]), false)
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [], isRepeat: false, shortcuts: [.function]))
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [.function], isRepeat: false, shortcuts: [.function]), true)
         recognizer.reset()
         // Broader release handling must not broaden which keys can start Fn.
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 56, function: true, control: false, option: false, shortcut: .function))
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 56, modifiers: [.function], isRepeat: false, shortcuts: [.function]))
     }
     func testAlternateShortcutEndsWhenModifierReleased() {
         var recognizer = ShortcutRecognizer()
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 59, function: false, control: true, option: true, shortcut: .controlOptionSpace))
-        XCTAssertEqual(recognizer.receive(.keyDown, keyCode: 49, function: false, control: true, option: true, shortcut: .controlOptionSpace), true)
-        XCTAssertNil(recognizer.receive(.keyDown, keyCode: 49, function: false, control: true, option: true, shortcut: .controlOptionSpace))
-        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 59, function: false, control: false, option: true, shortcut: .controlOptionSpace), false)
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 59, modifiers: [.control, .option], isRepeat: false, shortcuts: [.controlOptionSpace]))
+        XCTAssertEqual(recognizer.receive(.keyDown, keyCode: 49, modifiers: [.control, .option], isRepeat: false, shortcuts: [.controlOptionSpace]), true)
+        XCTAssertNil(recognizer.receive(.keyDown, keyCode: 49, modifiers: [.control, .option], isRepeat: false, shortcuts: [.controlOptionSpace]))
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 59, modifiers: [.option], isRepeat: false, shortcuts: [.controlOptionSpace]), false)
         recognizer.reset()
-        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 59, function: false, control: true, option: true, shortcut: .controlOptionSpace))
+        XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 59, modifiers: [.control, .option], isRepeat: false, shortcuts: [.controlOptionSpace]))
     }
     func testHoldEmitsOnlyOneStartAndOneStop() {
         var tracker = HoldTracker()
