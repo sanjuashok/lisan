@@ -2,8 +2,13 @@ import Foundation
 import CoreGraphics
 
 public enum BarPhase: Equatable {
-    case idle, listening, processing, complete, failure
+    case idle, connecting, listening, microphoneInterrupted, processing, complete, failure
+    public func preservesNoteOnWindowOpen(savingAsNote: Bool) -> Bool {
+        savingAsNote && (isCapturing || self == .processing)
+    }
+
     public var expanded: Bool { self != .idle }
+    public var isCapturing: Bool { self == .connecting || self == .listening || self == .microphoneInterrupted }
 }
 
 /// Emits one transition per hold, regardless of key repeat or unrelated events.

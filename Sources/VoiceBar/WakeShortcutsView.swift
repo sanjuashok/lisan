@@ -6,6 +6,7 @@ struct WakeShortcutsView: View {
     @Binding var shortcuts: [WakeShortcut]
     let onRecordingChanged: (Bool) -> Void
     @State private var recording: Slot?
+    private var colors = MaterialPalette()
 
     private struct Slot: Identifiable { let id: Int }
 
@@ -13,15 +14,19 @@ struct WakeShortcutsView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(shortcuts.enumerated()), id: \.element) { index, shortcut in
                 HStack {
-                    Image(systemName: "keyboard").foregroundStyle(.secondary)
-                    Text(shortcut.title)
+                    Image(systemName: "keyboard").foregroundStyle(colors.primary)
+                    Text(shortcut.title).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(colors.onContainer)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(colors.container, in: RoundedRectangle(cornerRadius: 6))
                     Spacer()
                     Button("Change…") { start(index) }
                         .accessibilityLabel("Change \(shortcut.title) shortcut")
                     if shortcuts.count > 1 {
                         Button(role: .destructive) { shortcuts.remove(at: index) } label: {
-                            Image(systemName: "minus.circle")
+                            Image(systemName: "minus.circle").foregroundStyle(colors.secondary)
                         }
+                        .buttonStyle(MaterialIconButtonStyle())
                         .accessibilityLabel("Remove \(shortcut.title) shortcut")
                     }
                 }
@@ -57,6 +62,7 @@ private struct RecordingSheet: View {
     let save: (WakeShortcut) -> Void
     @State private var preview = ""
     @State private var error = ""
+    private var colors = MaterialPalette()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -65,11 +71,14 @@ private struct RecordingSheet: View {
                 .foregroundStyle(.secondary)
             Text(preview.isEmpty ? "Waiting for keys…" : preview)
                 .font(.title3.monospaced()).frame(maxWidth: .infinity).padding(12)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                .background(colors.container, in: RoundedRectangle(cornerRadius: 8))
+            if !error.isEmpty { Text(error).foregroundStyle(colors.error) }
             HStack { Spacer(); Button("Cancel", action: cancel) }
         }
         .padding(22).frame(width: 350)
+        .foregroundStyle(colors.text)
+        .buttonStyle(MaterialButtonStyle())
+        .background(colors.surface)
         .background(KeyCaptureView(preview: { preview = $0; error = "" }, cancel: cancel) { chord in
             if let other = existing.indices.first(where: { $0 != index && existing[$0].conflicts(with: chord) }) {
                 let previous = existing[other]

@@ -77,6 +77,13 @@ public actor NotesRepository {
         return try pending.map { try export($0, in: &notes) }
     }
 
+    public func delete(id: UUID) throws {
+        var notes = try load()
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        notes.remove(at: index)
+        try persist(notes)
+    }
+
     private func export(_ note: VoiceNote, in notes: inout [VoiceNote]) throws -> NoteSaveResult {
         guard !note.exported else { return NoteSaveResult(note: note, exportError: nil) }
         do {
@@ -130,10 +137,10 @@ public actor NotesRepository {
 /// A missing AX tree is not evidence of a text field. Accept partial editor
 /// data when it still identifies an editor, without requiring a readable value.
 public enum TextInputFocus {
-    public static func isEditable(role: String?, hasSelection: Bool, editable: Bool?, canSetValue: Bool) -> Bool {
+    public static func isEditable(role: String?, canReplaceSelectedText: Bool, editable: Bool?, canSetValue: Bool) -> Bool {
         if editable == false { return false }
         if ["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuItem", "AXStaticText"].contains(role ?? "") { return false }
-        return editable == true || canSetValue || hasSelection ||
+        return editable == true || canSetValue || canReplaceSelectedText ||
             ["AXTextField", "AXTextArea", "AXComboBox"].contains(role ?? "")
     }
 }

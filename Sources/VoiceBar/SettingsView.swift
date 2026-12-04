@@ -7,8 +7,10 @@ import VoiceBarCore
 final class SettingsWindowController {
     private var window: NSWindow?
     func show(state: AppState, controller: DictationController, tab: AppTab = .settings) {
-        controller.cancel()
-        controller.refreshPermissions()
+        if !state.phase.preservesNoteOnWindowOpen(savingAsNote: state.savingAsNote) {
+            controller.cancel()
+            controller.refreshPermissions()
+        }
         state.selectedTab = tab
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 700),
@@ -29,46 +31,41 @@ final class SettingsWindowController {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     let controller: DictationController
-    private let orange = Color(red: 198 / 255, green: 93 / 255, blue: 50 / 255)
+    private var colors = MaterialPalette()
     @State private var loginEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
-
-    private var needsShortcutPermission: Bool {
-        state.enabled && !state.shortcutAvailable && !state.inputMonitoringGranted
-    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("A LITTLE MORE PERSONAL").font(.system(size: 9, weight: .semibold)).tracking(1.8).foregroundStyle(orange)
-                    Text("Settings").font(.system(size: 32, weight: .semibold)).tracking(-1)
-                }.padding(.bottom, 4)
+                Text("Settings").font(.system(size: 34, weight: .medium)).tracking(-0.6)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 4)
 
-                section("YOUR NOTES") {
+                section("Your notes") {
                     NoteDestinationSettings(store: state.notes)
                 }
 
-                if !state.microphoneGranted || !state.accessibilityGranted || needsShortcutPermission {
-                    section {
+                if !state.microphoneGranted || !state.accessibilityGranted || state.needsInputMonitoring {
+                    section("Permissions") {
                         if !state.microphoneGranted {
                             permissionRow("Microphone", subtitle: "Listen only while you hold the shortcut.", buttonTitle: "Allow / Settings") {
                                 controller.requestMicrophone()
                             }
-                            if !state.accessibilityGranted || needsShortcutPermission { Divider() }
+                            if !state.accessibilityGranted || state.needsInputMonitoring { Divider() }
                         }
                         if !state.accessibilityGranted {
                             permissionRow("Accessibility", subtitle: "Insert text at your original cursor.") {
                                 controller.requestAccessibility()
                             }
-                            if needsShortcutPermission { Divider() }
+                            if state.needsInputMonitoring { Divider() }
                         }
-                        if needsShortcutPermission {
-                            permissionRow("Input Monitoring", subtitle: "Allow global hold and release detection.") {
+                        if state.needsInputMonitoring {
+                            permissionRow("Input Monitoring", subtitle: "Receive shortcut keys while other apps are focused.") {
                                 controller.requestInputMonitoring()
                             }
                         }
-                        if !state.accessibilityGranted || needsShortcutPermission {
+                        if !state.accessibilityGranted || state.needsInputMonitoring {
                             Text("Listed as VoiceBar, or already enabled? Remove the old VoiceBar or lisan entry and add this installed copy of lisan, then restart. The renamed app needs its own permissions.")
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                             Button("Show App in Finder") { controller.revealInstalledApp() }
@@ -76,13 +73,13 @@ struct SettingsView: View {
                     }
                 }
 
-                section("SPEECH RECOGNITION") {
+                section("Speech recognition") {
                     HStack(alignment: .top) {
                         Image(systemName: state.modelsReady ? "checkmark.seal.fill" : "arrow.down.circle")
-                            .foregroundStyle(orange).font(.system(size: 18))
+                            .foregroundStyle(colors.primary).font(.system(size: 20))
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Parakeet · on-device recognition").fontWeight(.medium)
-                            Text(state.modelsReady ? "Downloaded and ready for offline dictation." : "One-time model download. Allow several minutes and up to 3 GB of free space.")
+                            Text("Parakeet").fontWeight(.semibold)
+                            Text(state.modelsReady ? "Ready for offline dictation." : "One-time model download. Allow several minutes and up to 3 GB of free space.")
                                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
@@ -91,24 +88,25 @@ struct SettingsView: View {
                             Text("Preview build").font(.system(size: 11)).foregroundStyle(.secondary)
                             #else
                             Button(state.preparing ? "Preparing…" : "Download") { controller.prepareModels(allowDownload: true) }
+                                .buttonStyle(MaterialButtonStyle(filled: true))
                                 .disabled(state.preparing)
                             #endif
                         }
                     }
-                    if state.preparing { ProgressView(value: state.modelProgress).tint(orange) }
+                    if state.preparing { ProgressView(value: state.modelProgress).tint(colors.primary) }
                 }
 
-                section("POST-PROCESSING") {
+                section("Post-processing") {
                     OpenRouterSettingsView()
                     if let notice = state.lastCleanupNotice {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
-                section("HOLD TO DICTATE") {
+                section("Hold to dictate") {
                     WakeShortcutsView(shortcuts: $state.shortcuts, onRecordingChanged: controller.setShortcutRecording)
                     if state.enabled && !state.canSuppressGlobalKeys && state.shortcuts.contains(where: { $0.keyCode != nil }) {
-                        Text("Shortcuts with a regular key need Accessibility access to work in other apps. Enable it, then check permissions in Troubleshooting.")
+                        Text("For shortcuts with a regular key, check the keyboard permissions in Troubleshooting.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if state.shortcuts.contains(.function) {
@@ -117,10 +115,10 @@ struct SettingsView: View {
                     }
                 }
 
-                section("SHORTCUT ACTIONS") {
+                section("Shortcut actions") {
                     ShortcutActionSettings(store: state.shortcutActions, shortcuts: state.shortcuts)
-                    if state.enabled && !state.shortcutActions.actions.isEmpty && !state.canSuppressGlobalKeys {
-                        Text("Global shortcut actions need Accessibility access. Enable it in System Settings, then check permissions in Troubleshooting.")
+                    if state.enabled && !state.shortcutActions.actions.isEmpty && (state.needsInputMonitoring || !state.canSuppressGlobalKeys) {
+                        Text("For app shortcuts, enable the required keyboard permissions and restart lisan.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -142,7 +140,7 @@ struct SettingsView: View {
                 }
 
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "lock.shield").foregroundStyle(orange)
+                    Image(systemName: "lock.shield").foregroundStyle(colors.primary)
                     Text("Audio stays on this Mac. Enabling OpenRouter sends the transcript and editing instructions for post-processing.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -178,14 +176,16 @@ struct SettingsView: View {
                 }
                 #if VOICEBAR_PREVIEW
                 Text("UI PREVIEW · Speech recognition is not included in this build.")
-                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(orange)
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(colors.primary)
                 #endif
             }.frame(maxWidth: 740).frame(maxWidth: .infinity).padding(32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .toggleStyle(.switch)
-        .tint(orange)
+        .background(colors.surface)
+        .foregroundStyle(colors.text)
+        .buttonStyle(MaterialButtonStyle())
+        .toggleStyle(MaterialSwitchStyle())
+        .tint(colors.primary)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshPermissions()
             loginEnabled = SMAppService.mainApp.status == .enabled
@@ -193,15 +193,7 @@ struct SettingsView: View {
     }
 
     private func section<Content: View>(_ title: String? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let title {
-                Text(title).font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 12, content: content)
-                .padding(16)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.05)))
-        }
+        MaterialSettingsCard(title: title, content: content)
     }
     private func permissionRow(_ title: String, subtitle: String, buttonTitle: String = "Open Settings", action: @escaping () -> Void) -> some View {
         HStack {
@@ -211,18 +203,6 @@ struct SettingsView: View {
             }
             Spacer()
             Button(buttonTitle, action: action)
-        }
-    }
-}
-
-/// Shared with the offscreen design preview so it shows the actual header.
-struct SettingsHeader: View {
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(nsImage: BrandIcon.artwork)
-                .resizable().interpolation(.high).scaledToFit()
-                .frame(width: 64, height: 64)
-                .accessibilityLabel("lisan waveform planet")
         }
     }
 }

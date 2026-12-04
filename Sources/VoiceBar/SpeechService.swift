@@ -47,14 +47,12 @@ actor SpeechService {
         throw VoiceBarError("Transcription is unavailable in the UI preview build.")
         #else
         guard let manager else { throw VoiceBarError("Download the speech model in Settings first.") }
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: audio.sampleRate, channels: 1, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(audio.samples.count)),
-              let pointer = buffer.floatChannelData?[0] else { throw VoiceBarError("Could not prepare microphone audio.") }
-        buffer.frameLength = buffer.frameCapacity
-        audio.samples.withUnsafeBufferPointer { source in
-            if let base = source.baseAddress { pointer.update(from: base, count: source.count) }
+        let converter = AudioConverter()
+        var samples: [Float] = []
+        for segment in audio.segments {
+            try Task.checkCancellation()
+            samples.append(contentsOf: try converter.resample(segment.samples, from: segment.sampleRate))
         }
-        let samples = try AudioConverter().resampleBuffer(buffer)
         var decoderState = try TdtDecoderState()
         let result = try await manager.transcribe(samples, decoderState: &decoderState)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)

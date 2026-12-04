@@ -15,6 +15,15 @@ final class TextInsertion {
         let screen: NSScreen?
     }
     enum Result { case inserted, pasteSent }
+    enum TargetError: LocalizedError {
+        case focusChanged, pasteLeftTargetUnchanged
+        var errorDescription: String? {
+            switch self {
+            case .focusChanged: return "The cursor or text changed before insertion."
+            case .pasteLeftTargetUnchanged: return "The field was unchanged after paste."
+            }
+        }
+    }
 
     func capture(shortcut: WakeShortcut) throws -> Target? {
         guard AXIsProcessTrusted() else {
@@ -47,7 +56,8 @@ final class TextInsertion {
         let target = Target(pid: pid, element: focused, window: focusedWindow(pid: pid), snapshot: snapshot,
                             requiresSameElement: requiresSameElement, activity: activity,
                             screen: focused.flatMap { screenForElement($0) } ?? NSScreen.main)
-        try validate(target)
+        do { try validate(target) }
+        catch TargetError.focusChanged { return nil }
         return target
     }
 
@@ -107,7 +117,7 @@ final class TextInsertion {
         }
         if let element = target.element, let original = target.snapshot.selection,
            let current = selectionSnapshot(element), current.matches(original), expected != nil {
-            throw VoiceBarError("The app did not accept the paste. Try another text field and dictate again.")
+            throw TargetError.pasteLeftTargetUnchanged
         }
         // Some editors do not expose their value, or normalize it on paste.
         // Do not claim verified insertion when we cannot read the result.
@@ -124,7 +134,7 @@ final class TextInsertion {
               !isNonEditor(current),
               sameWindow, !target.requiresSameElement || sameElement,
               target.snapshot.matches(snapshot(current)) else {
-            throw VoiceBarError("The cursor or text changed. Keep the original text field focused and try dictating again.")
+            throw TargetError.focusChanged
         }
     }
 
@@ -139,8 +149,12 @@ final class TextInsertion {
         _ = AXUIElementCopyAttributeValue(element, "AXEditable" as CFString, &editableValue)
         var canSetValue: DarwinBoolean = false
         _ = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &canSetValue)
+        // Read-only documents can expose selected ranges. Only a writable selected-text
+        // attribute indicates that a custom editor accepts replacement text.
+        var canReplaceSelectedText: DarwinBoolean = false
+        _ = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &canReplaceSelectedText)
         return TextInputFocus.isEditable(role: stringAttribute(element, kAXRoleAttribute),
-                                         hasSelection: selectionSnapshot(element) != nil,
+                                         canReplaceSelectedText: canReplaceSelectedText.boolValue,
                                          editable: editableValue as? Bool,
                                          canSetValue: canSetValue.boolValue && stringAttribute(element, kAXValueAttribute) != nil)
     }

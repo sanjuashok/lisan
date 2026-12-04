@@ -79,6 +79,25 @@ enum NotesTests {
         }
         let concurrent = try await reopened.load()
         precondition(concurrent.count == 12)
+
+        // Deletion must survive reopen, preserve the exported copy, and stop retrying a deleted note.
+        try await repository.delete(id: first.id)
+        try await repository.delete(id: first.id)
+        let deleted = try await reopened.load()
+        precondition(deleted.count == 11 && !deleted.contains { $0.id == first.id })
+        let afterDeletion = try String(contentsOf: destination, encoding: .utf8)
+        precondition(afterDeletion == appended)
+        let deletedDestination = directory.appendingPathComponent("deleted-pending.md")
+        try FileManager.default.createDirectory(at: deletedDestination, withIntermediateDirectories: true)
+        let deletedPending = VoiceNote(text: "Delete before retry")
+        let pendingDeletion = try await repository.save(deletedPending, to: deletedDestination)
+        precondition(!pendingDeletion.note.exported)
+        try await repository.delete(id: deletedPending.id)
+        try FileManager.default.removeItem(at: deletedDestination)
+        let retriesAfterDeletion = try await reopened.retryPendingExports()
+        precondition(retriesAfterDeletion.isEmpty && !FileManager.default.fileExists(atPath: deletedDestination.path))
+        print("PASS: deletion persists and preserves Markdown exports")
+
         let corrupt = Data("invalid archive".utf8)
         try corrupt.write(to: archive)
         do {
@@ -107,16 +126,16 @@ enum NotesTests {
         precondition(!FileManager.default.fileExists(atPath: cancelledArchive.path))
         print("PASS: cancelled captures and empty transcripts leave no notes or files")
 
-        precondition(!TextInputFocus.isEditable(role: nil, hasSelection: false, editable: nil, canSetValue: false))
-        precondition(!TextInputFocus.isEditable(role: "AXWindow", hasSelection: false, editable: nil, canSetValue: false))
-        precondition(!TextInputFocus.isEditable(role: "AXButton", hasSelection: false, editable: nil, canSetValue: true))
-        precondition(!TextInputFocus.isEditable(role: "AXStaticText", hasSelection: true, editable: nil, canSetValue: false))
-        precondition(!TextInputFocus.isEditable(role: "AXTextArea", hasSelection: true, editable: false, canSetValue: false))
-        precondition(TextInputFocus.isEditable(role: "AXTextArea", hasSelection: false, editable: nil, canSetValue: false))
-        precondition(TextInputFocus.isEditable(role: "AXTextField", hasSelection: false, editable: nil, canSetValue: false))
-        precondition(TextInputFocus.isEditable(role: "AXGroup", hasSelection: false, editable: true, canSetValue: false))
-        precondition(TextInputFocus.isEditable(role: "AXGroup", hasSelection: true, editable: nil, canSetValue: false))
+        precondition(!TextInputFocus.isEditable(role: nil, canReplaceSelectedText: false, editable: nil, canSetValue: false))
+        precondition(!TextInputFocus.isEditable(role: "AXWindow", canReplaceSelectedText: false, editable: nil, canSetValue: false))
+        precondition(!TextInputFocus.isEditable(role: "AXButton", canReplaceSelectedText: false, editable: nil, canSetValue: true))
+        precondition(!TextInputFocus.isEditable(role: "AXStaticText", canReplaceSelectedText: true, editable: nil, canSetValue: false))
+        precondition(!TextInputFocus.isEditable(role: "AXTextArea", canReplaceSelectedText: true, editable: false, canSetValue: false))
+        precondition(TextInputFocus.isEditable(role: "AXTextArea", canReplaceSelectedText: false, editable: nil, canSetValue: false))
+        precondition(TextInputFocus.isEditable(role: "AXTextField", canReplaceSelectedText: false, editable: nil, canSetValue: false))
+        precondition(TextInputFocus.isEditable(role: "AXGroup", canReplaceSelectedText: false, editable: true, canSetValue: false))
+        precondition(TextInputFocus.isEditable(role: "AXGroup", canReplaceSelectedText: true, editable: nil, canSetValue: false))
         print("PASS: no-field note routing and partially exposed editor recognition")
-        print("7 notes regression groups passed.")
+        print("8 notes regression groups passed.")
     }
 }

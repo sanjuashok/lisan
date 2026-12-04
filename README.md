@@ -121,7 +121,7 @@ Use **Launch at login** in lisan Settings if you want the app to start when you 
 
 Hold your dictation shortcut when no editable text field is focused. lisan transcribes your speech, shows **Saving as note** with a note icon, and saves the text. If a field is focused, click **Note** in the floating bar while holding the shortcut to save that dictation as a note instead of typing it. Release the shortcut as usual. Escape cancels before saving starts.
 
-Open **lisan menu → Notes** to see your notes, newest first. Each card has a capture timestamp and a copy button. Notes cannot be edited or deleted in this version. Only text is saved; audio is discarded.
+Open **lisan menu → Notes** to see your notes, newest first. Each card has a capture timestamp, a copy button, and a delete button. Confirm **Delete** to remove the note from Lisan. Any copy already appended to a Markdown file stays there. Lisan saves the text and discards the audio.
 
 Notes are also appended to `~/Documents/Notes/Quick Notes.md`. The folder and file are created when the first note is saved. In **Settings → Your Notes**, choose an existing Markdown file or a new file and folder. **Use default** restores the default path. Changing files affects future notes; all saved cards remain in Lisan.
 

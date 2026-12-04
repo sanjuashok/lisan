@@ -24,6 +24,7 @@ fi
 
 # Forward optional SwiftPM flags, e.g. --disable-sandbox when the caller already
 # runs inside a restricted environment that cannot create a nested sandbox.
+./scripts/test.sh "$@"
 swift build "$@" -c "$configuration" --product lisan
 binary_dir="$(swift build "$@" -c "$configuration" --show-bin-path)"
 app="$(pwd)/build/lisan.app"

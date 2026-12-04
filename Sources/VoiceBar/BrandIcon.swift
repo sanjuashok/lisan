@@ -1,20 +1,8 @@
 import AppKit
 
-/// The full artwork is used in Settings; the small template stays crisp and
-/// follows the menu bar's light/dark appearance at every display scale.
+/// The vector mark stays crisp and follows the color of its host.
 @MainActor
 enum BrandIcon {
-    static let artwork: NSImage = {
-        // The packaged app carries a direct copy so it does not depend on
-        // SwiftPM's development-machine resource-bundle lookup paths.
-        let url = Bundle.main.url(forResource: "lisan-icon", withExtension: "png")
-            ?? Bundle.module.url(forResource: "lisan-icon", withExtension: "png", subdirectory: "Brand")
-        guard let url, let image = NSImage(contentsOf: url) else {
-            return menuBarImage()
-        }
-        return image
-    }()
-
     static func menuBarImage() -> NSImage {
         let image = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
             NSGraphicsContext.current?.imageInterpolation = .high

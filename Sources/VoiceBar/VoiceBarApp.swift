@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import SwiftUI
 import VoiceBarCore
@@ -7,6 +8,9 @@ import VoiceBarCore
 enum VoiceBarApp {
     @MainActor
     static func main() {
+        if CommandLine.arguments.contains("--check-microphone") {
+            exit(checkMicrophone() ? 0 : 1)
+        }
         // Migrate before AppDelegate constructs AppState and reads preferences.
         AppPreferencesMigration.migrate(bundleIdentifier: Bundle.main.bundleIdentifier)
         let app = NSApplication.shared
@@ -21,6 +25,31 @@ enum VoiceBarApp {
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
+    }
+    /// Run explicitly for device diagnostics. Stop on the first audio buffer.
+    @MainActor
+    private static func checkMicrophone() -> Bool {
+        let capture = AudioCapture()
+        var result: String?
+        capture.onReady = { result = "Microphone ready" }
+        capture.onUnavailable = { result = "Microphone check failed: " + $0.localizedDescription }
+        do {
+            try capture.start()
+            var deadline: Date?
+            while result == nil {
+                if deadline == nil && AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined {
+                    deadline = Date().addingTimeInterval(15)
+                }
+                if let deadline, Date() >= deadline { break }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            capture.cancel()
+            print(result ?? "Microphone check timed out")
+            return result == "Microphone ready"
+        } catch {
+            print("Microphone check failed: " + error.localizedDescription)
+            return false
+        }
     }
 }
 

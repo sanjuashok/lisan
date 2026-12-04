@@ -15,7 +15,7 @@ enum PreviewRenderer {
             state.amplitude = 0.72
             let renderer = ImageRenderer(content: VoiceBarView(state: state)
                 .frame(width: 360, height: 90)
-                .background(Color(red: 0.95, green: 0.93, blue: 0.90)))
+                .background(Color(red: 0.92, green: 0.94, blue: 0.91)))
             renderer.scale = 2
             guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                   let bitmap = NSBitmapImageRep(data: tiff), let data = bitmap.representation(using: .png, properties: [:]) else {
@@ -34,7 +34,6 @@ enum PreviewRenderer {
             for empty in [false, true] {
                 let preview = HStack(spacing: 0) {
                     LisanSidebar(selection: .constant(.notes))
-                    Divider()
                     NotesView(store: NoteStore(previewNotes: empty ? [] : fixtures), shortcut: .function)
                 }
                 .frame(width: 860, height: 700)
@@ -47,18 +46,12 @@ enum PreviewRenderer {
         noteState.phase = .processing
         noteState.savingAsNote = true
         try render(VoiceBarView(state: noteState).frame(width: 360, height: 90)
-            .background(Color(red: 0.95, green: 0.93, blue: 0.90)), name: "saving-note", to: directory)
+            .background(Color(red: 0.92, green: 0.94, blue: 0.91)), name: "saving-note", to: directory)
 
-        let settingsPreview = VStack(alignment: .leading, spacing: 18) {
-            Text("Settings").font(.system(size: 32, weight: .semibold))
-            Text("YOUR NOTES").font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(.secondary)
-            NoteDestinationSettings(store: NoteStore(previewNotes: []))
-                .padding(20).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        }.padding(32).frame(width: 600).background(Color(nsColor: .windowBackgroundColor))
-        try render(settingsPreview, name: "notes-settings", to: directory)
+        try render(DestinationPreview(store: NoteStore(previewNotes: [])), name: "notes-settings", to: directory)
 
         let brandPreview = VStack(alignment: .leading, spacing: 24) {
-            SettingsHeader()
+            MaterialBrandMark(size: 64)
                 .padding(20)
                 .frame(width: 500, alignment: .leading)
                 .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
@@ -111,6 +104,23 @@ enum PreviewRenderer {
             throw VoiceBarError("Could not render \(name).")
         }
         try data.write(to: directory.appendingPathComponent("\(name).png"))
+    }
+}
+
+private struct DestinationPreview: View {
+    @ObservedObject var store: NoteStore
+    private var colors = MaterialPalette()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Settings").font(.system(size: 34, weight: .medium)).tracking(-0.6)
+            MaterialSettingsCard(title: "Your notes") { NoteDestinationSettings(store: store) }
+        }
+        .padding(32).frame(width: 600)
+        .background(colors.surface)
+        .foregroundStyle(colors.text)
+        .buttonStyle(MaterialButtonStyle())
+        .tint(colors.primary)
     }
 }
 #endif

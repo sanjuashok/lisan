@@ -22,6 +22,7 @@ final class DictationController {
     private var capturedAt = Date()
     private var captureTimeZone = TimeZone.current
     private var insertionTestActive = false
+    private var microphoneError: VoiceBarError?
     private let shortcutLog = Logger(subsystem: "app.lisan.mac", category: "Shortcuts")
     private var listenerHealthTimer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -30,9 +31,24 @@ final class DictationController {
         self.state = state
         bar = FloatingBar(state: state)
         bar.onSaveAsNote = { [weak self] in self?.chooseNote() }
+        recorder.onConnecting = { [weak self] in
+            guard let self, self.state.phase == .listening else { return }
+            self.state.amplitude = 0
+            self.state.phase = .connecting
+        }
+        recorder.onReady = { [weak self] in
+            guard let self, self.state.phase == .connecting else { return }
+            self.state.phase = .listening
+        }
         recorder.onAmplitude = { [weak self] amplitude in
             guard let self, self.state.phase == .listening else { return }
             self.state.amplitude = amplitude
+        }
+        recorder.onUnavailable = { [weak self] error in
+            guard let self, self.state.phase == .connecting else { return }
+            self.microphoneError = error
+            self.state.status = error.localizedDescription
+            self.state.phase = .microphoneInterrupted
         }
         keyboard.onHold = { [weak self] held, scope in
             guard let self else { return }
@@ -85,7 +101,7 @@ final class DictationController {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.state.enabled, self.state.phase != .listening else { return }
+                    guard let self, self.state.enabled, !self.state.phase.isCapturing else { return }
                     self.refreshPermissions(reconnect: true)
                 }
             })
@@ -99,15 +115,6 @@ final class DictationController {
         healthTimer.tolerance = 3
         RunLoop.main.add(healthTimer, forMode: .common)
         listenerHealthTimer = healthTimer
-        observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] notification in
-            Task { @MainActor in
-                guard let self, self.state.phase == .listening,
-                      self.recorder.isCurrentEngine(notification.object) else { return }
-                self.cancel()
-                self.showError("The microphone changed. Hold the shortcut again to start a new recording.",
-                               barLabel: "Microphone changed. Hold again.")
-            }
-        })
         bar.setVisible(state.enabled)
         refreshPermissions()
         prepareModels(allowDownload: false)
@@ -151,17 +158,21 @@ final class DictationController {
         state.canSuppressGlobalKeys = keyboard.canSuppressGlobalKeys
         if showFeedback {
             let time = Date().formatted(date: .omitted, time: .standard)
-            let needsActiveKeys = state.enabled && (!state.shortcutActions.actions.isEmpty || state.shortcuts.contains { $0.keyCode != nil })
-            if state.microphoneGranted && state.accessibilityGranted && (state.shortcutAvailable || !state.enabled)
-                && (!needsActiveKeys || state.canSuppressGlobalKeys) {
+            var missing: [String] = []
+            if !state.microphoneGranted { missing.append("Microphone") }
+            if !state.accessibilityGranted { missing.append("Accessibility") }
+            if state.needsInputMonitoring { missing.append("Input Monitoring") }
+            if state.enabled && state.accessibilityGranted && !state.needsInputMonitoring {
+                if !state.shortcutAvailable {
+                    missing.append("global shortcut listener")
+                } else if state.usesRegularShortcutKeys && !state.canSuppressGlobalKeys {
+                    missing.append("active keyboard listener")
+                }
+            }
+            if missing.isEmpty {
                 state.permissionFeedback = "Checked at \(time). Permissions are ready.\(state.enabled ? "" : " Enable lisan from its menu to use dictation.")"
             } else {
-                var missing: [String] = []
-                if !state.microphoneGranted { missing.append("Microphone") }
-                if !state.accessibilityGranted { missing.append("Accessibility") }
-                if state.enabled && !state.shortcutAvailable { missing.append("global shortcut access") }
-                if needsActiveKeys && !state.canSuppressGlobalKeys { missing.append("active keyboard listener") }
-                state.permissionFeedback = "Checked at \(time). Still missing: \(missing.joined(separator: ", ")). Open the corresponding settings below. After changing access, restart lisan."
+                state.permissionFeedback = "Checked at \(time). Still missing: \(missing.joined(separator: ", ")). After changing access, restart lisan and check again."
             }
         }
     }
@@ -265,7 +276,7 @@ final class DictationController {
     }
 
     private func begin() {
-        guard state.enabled, state.phase != .listening, state.phase != .processing else { return }
+        guard state.enabled, !state.phase.isCapturing, state.phase != .processing else { return }
         feedbackTask?.cancel()
         state.savingAsNote = false
         state.canChooseNote = false
@@ -300,10 +311,10 @@ final class DictationController {
             captureTimeZone = .current
             bar.position(on: target?.screen)
             state.amplitude = 0
-            state.phase = .listening
+            state.phase = insertionTestActive ? .listening : .connecting
             if insertionTestActive { return }
-            try recorder.start()
             sessionID = UUID()
+            try recorder.start()
             limitTask = Task {
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
                 if !Task.isCancelled { finish() }
@@ -317,14 +328,14 @@ final class DictationController {
     }
 
     private func chooseNote() {
-        guard state.phase == .listening, state.canChooseNote else { return }
+        guard state.phase.isCapturing, state.canChooseNote else { return }
         state.savingAsNote = true
         target?.activity.stop()
         target = nil
     }
 
     private func finish() {
-        guard state.phase == .listening else { return }
+        guard state.phase.isCapturing else { return }
         state.canChooseNote = false
         if state.shortcutTestActive {
             state.shortcutTestActive = false
@@ -350,15 +361,9 @@ final class DictationController {
             return
         }
         limitTask?.cancel()
-        let audio: RecordedAudio
-        do {
-            guard let recording = try recorder.stop() else { cancel(); return }
-            audio = recording
-        } catch {
-            cancel()
-            showError(error)
-            return
-        }
+        guard let audio = recorder.stop() else { cancel(); return }
+        let microphoneError = self.microphoneError
+        self.microphoneError = nil
         let target = self.target
         let saveAsNote = state.savingAsNote
         let noteDate = capturedAt
@@ -366,8 +371,11 @@ final class DictationController {
         guard saveAsNote || target != nil else { cancel(); return }
         self.target = nil
         guard audio.duration >= 0.25, audio.peak > 0.003 else {
-            state.status = "No speech detected. Hold the shortcut and try again."
-            state.phase = .idle
+            if let microphoneError { showError(microphoneError) }
+            else {
+                state.status = "No speech detected. Hold the shortcut and try again."
+                state.phase = .idle
+            }
             return
         }
         state.phase = .processing
@@ -387,22 +395,23 @@ final class DictationController {
                 let cleaned = result.text
                 guard !cleaned.isEmpty else { throw VoiceBarError("No speech recognized. Try speaking closer to the microphone.") }
                 state.lastTranscript = cleaned
-                if saveAsNote {
-                    // Persistence starts only after the cancellation/session check.
-                    // Once committed, a note stays saved even if the window opens.
-                    let note = VoiceNote(text: cleaned, capturedAt: noteDate, timeZone: noteTimeZone)
-                    let result = try await state.notes.save(note)
-                    guard sessionID == id, !Task.isCancelled else { return }
-                    state.lastLatency = Date().timeIntervalSince(start)
-                    state.completionLabel = result.exportError == nil ? "Note saved" : "Saved · check file settings"
+                let note = VoiceNote(text: cleaned, capturedAt: noteDate, timeZone: noteTimeZone)
+                let delivery = try await state.notes.deliver(note, insert: {
+                    guard !saveAsNote, let target else { return nil }
+                    return try await insertion.insert(cleaned, into: target)
+                }, willSave: { self.state.savingAsNote = true })
+                guard sessionID == id, !Task.isCancelled else { return }
+                state.lastLatency = Date().timeIntervalSince(start)
+                switch delivery {
+                case .inserted(let result):
+                    showInsertionResult(result, microphoneError: microphoneError)
+                case .saved(let result):
+                    if result.exportError != nil { state.completionLabel = "Saved · check file settings" }
+                    else { state.completionLabel = microphoneError == nil ? "Note saved" : "Partial note saved" }
                     state.status = result.exportError == nil ? "Note saved in Lisan and appended to your Markdown file." : "Note saved in Lisan. The Markdown file couldn’t be updated; open Settings to retry."
+                    if let microphoneError { state.status += " " + microphoneError.localizedDescription }
                     state.phase = .complete
                     collapse(after: result.exportError == nil ? 1_400_000_000 : 4_000_000_000)
-                } else if let target {
-                    let result = try await insertion.insert(cleaned, into: target)
-                    guard sessionID == id, !Task.isCancelled else { return }
-                    state.lastLatency = Date().timeIntervalSince(start)
-                    showInsertionResult(result)
                 }
             } catch is CancellationError { /* A cancelled session must never insert text. */ }
             catch {
@@ -416,6 +425,7 @@ final class DictationController {
         state.activeShortcut = nil
         state.shortcutTestActive = false
         insertionTestActive = false
+        microphoneError = nil
         sessionID = UUID()
         recorder.cancel()
         processingTask?.cancel(); feedbackTask?.cancel(); limitTask?.cancel()
@@ -426,15 +436,16 @@ final class DictationController {
         state.amplitude = 0
     }
     func shutdown() { listenerHealthTimer?.invalidate(); cancel(); keyboard.stop(); setupTask?.cancel() }
-    private func showInsertionResult(_ result: TextInsertion.Result) {
+    private func showInsertionResult(_ result: TextInsertion.Result, microphoneError: VoiceBarError? = nil) {
         switch result {
         case .inserted:
-            state.completionLabel = "Inserted"
+            state.completionLabel = microphoneError == nil ? "Inserted" : "Partial dictation inserted"
             state.status = "Text insertion verified. Ready for the next dictation."
         case .pasteSent:
             state.completionLabel = "Paste sent"
             state.status = "Paste sent, but this editor did not expose a matching result. If nothing appeared, try another text field."
         }
+        if let microphoneError { state.status += " " + microphoneError.localizedDescription }
         state.phase = .complete
         collapse(after: 700_000_000)
     }

@@ -47,7 +47,7 @@ static NSError *microphoneError(NSString *message) {
         return started;
     } @catch (NSException *exception) {
         os_log_error(microphoneLog(), "Lisan microphone startup exception: %{public}@", exception.name);
-        if (error) *error = microphoneError(@"The microphone changed during startup. Hold your shortcut again.");
+        if (error) *error = microphoneError(@"The audio connection changed while opening the microphone.");
         return NO;
     } @finally {
         if (installed && !started) [self stopEngine:engine];

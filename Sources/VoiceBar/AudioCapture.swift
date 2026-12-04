@@ -3,41 +3,56 @@ import AVFoundation
 import Foundation
 import OSLog
 
-struct RecordedAudio: Sendable {
+struct AudioSegment: Sendable {
     let samples: [Float]
     let sampleRate: Double
     let peak: Float
-    var duration: Double { samples.isEmpty ? 0 : Double(samples.count) / sampleRate }
+    var duration: Double { Double(samples.count) / sampleRate }
 }
 
-/// A hold uses the rate of the buffers actually delivered by the microphone.
+struct RecordedAudio: Sendable {
+    let segments: [AudioSegment]
+    var duration: Double { segments.reduce(0) { $0 + $1.duration } }
+    var peak: Float { segments.map(\.peak).max() ?? 0 }
+}
+
+/// Each engine writes to its own storage so that a retired tap can't modify the next attempt.
 final class AudioStorage: @unchecked Sendable {
     private let lock = NSLock()
+    private var segments: [AudioSegment] = []
+    private var remainingDuration: Double
     private var samples: [Float] = []
-    private var sampleRate: Double?
-    private var error: VoiceBarError?
+    private var sampleRate: Double = 0
     private var peak: Float = 0
     private var meterFrames = 0
+    private var sealed = false
 
-    func append(_ buffer: AVAudioPCMBuffer) -> Double? {
+    init(maxDuration: Double = 120) {
+        remainingDuration = maxDuration
+    }
+
+    struct Update: Sendable {
+        let amplitude: Double?
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) throws -> Update? {
         guard buffer.frameLength > 0 else { return nil }
         lock.lock(); defer { lock.unlock() }
-        guard error == nil else { return nil }
+        guard !sealed else { return nil }
 
         let format = buffer.format
         let rate = format.sampleRate
-        // RecordedAudio is passed to an AVAudioPCMBuffer with a UInt32 frame capacity.
         guard rate.isFinite, rate > 0, rate * 120 <= Double(AVAudioFrameCount.max),
               format.channelCount > 0, let channels = buffer.floatChannelData else {
-            error = VoiceBarError("Unsupported microphone format. Check your sound input device.")
-            return nil
+            throw VoiceBarError("Unsupported microphone format. Check your sound input device.")
         }
-        if let sampleRate, rate != sampleRate {
-            error = VoiceBarError("The microphone changed. Hold your shortcut again.")
-            return nil
+        let firstBuffer = samples.isEmpty && segments.isEmpty
+        if rate != sampleRate {
+            completeSegment()
+            sampleRate = rate
         }
-        sampleRate = rate
-        let count = min(Int(buffer.frameLength), Int(rate * 120) - samples.count)
+
+        let count = min(Int(buffer.frameLength), Int(rate * remainingDuration) - samples.count)
         guard count > 0 else { return nil }
 
         let channelCount = Int(format.channelCount)
@@ -52,70 +67,321 @@ final class AudioStorage: @unchecked Sendable {
             sum += value * value
         }
         meterFrames += count
-        // At most 30 UI updates per second; no timer runs while idle.
-        guard meterFrames >= Int(rate / 30) else { return nil }
+        // At most 30 meter updates per second. The first buffer also signals readiness.
+        guard meterFrames >= max(1, Int(rate / 30)) else {
+            return firstBuffer ? Update(amplitude: nil) : nil
+        }
         meterFrames = 0
         let rms = sqrt(Double(sum) / Double(count))
-        return min(1, max(0, (20 * log10(max(rms, 0.00001)) + 55) / 45))
+        return Update(amplitude: min(1, max(0, (20 * log10(max(rms, 0.00001)) + 55) / 45)))
     }
 
-    func snapshot() throws -> RecordedAudio {
+    func seal() -> [AudioSegment] {
         lock.lock(); defer { lock.unlock() }
-        if let error { throw error }
-        return RecordedAudio(samples: samples, sampleRate: sampleRate ?? 0, peak: peak)
+        sealed = true
+        completeSegment()
+        return segments
     }
+
+    private func completeSegment() {
+        guard !samples.isEmpty else { return }
+        let segment = AudioSegment(samples: samples, sampleRate: sampleRate, peak: peak)
+        segments.append(segment)
+        remainingDuration = max(0, remainingDuration - segment.duration)
+        samples = []
+        peak = 0
+        meterFrames = 0
+    }
+}
+
+enum AudioEngineEvent: Sendable {
+    case input(AudioStorage.Update)
+    case configurationChanged
+    case failed(VoiceBarError)
 }
 
 @MainActor
 final class AudioCapture {
-    private var engine: AVAudioEngine?
-    private var storage: AudioStorage?
-    private let logger = Logger(subsystem: "app.lisan.mac", category: "Microphone")
-    var onAmplitude: ((Double) -> Void)?
+    typealias StartEngine = (AudioStorage, @escaping @Sendable (AudioEngineEvent) -> Void) -> (() -> Void)
 
-    func isCurrentEngine(_ object: Any?) -> Bool {
-        guard let engine, let sender = object as? AVAudioEngine else { return false }
-        return engine === sender
+    private struct Attempt {
+        let id: UUID
+        let storage: AudioStorage
+        let stop: () -> Void
+    }
+
+    private let startEngine: StartEngine
+    private let authorization: () -> AVAuthorizationStatus
+    private let requestAccess: () async -> Bool
+    private let logger = Logger(subsystem: "app.lisan.mac", category: "Microphone")
+    private let clock = ContinuousClock()
+    private var segments: [AudioSegment]?
+    private var remainingDuration: Double = 120
+    private var attempt: Attempt?
+    private var pendingTask: Task<Void, Never>?
+    private var recoveryDeadline: ContinuousClock.Instant?
+    var onConnecting: (() -> Void)?
+    var onReady: (() -> Void)?
+    var onAmplitude: ((Double) -> Void)?
+    var onUnavailable: ((VoiceBarError) -> Void)?
+
+    init(startEngine: @escaping StartEngine = MicrophoneEngine.start,
+         authorization: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
+         requestAccess: @escaping () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }) {
+        self.startEngine = startEngine
+        self.authorization = authorization
+        self.requestAccess = requestAccess
     }
 
     func start() throws {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            throw VoiceBarError("Allow microphone access in Settings before dictating.")
-        }
-        guard engine == nil else { throw VoiceBarError("A recording is already active.") }
-
-        // A stopped engine may retain pre-sleep or previous-device bus formats.
-        let engine = AVAudioEngine()
-        let storage = AudioStorage()
-        do {
-            try LisanMicrophone.start(engine) { @Sendable [weak self] buffer, _ in
-                if let level = storage.append(buffer) {
-                    Task { @MainActor [weak self] in
-                        guard let self, self.storage === storage else { return }
-                        self.onAmplitude?(level)
-                    }
-                }
+        guard segments == nil else { throw VoiceBarError("A recording is already active.") }
+        let permissionError = VoiceBarError("Enable Lisan under System Settings → Privacy & Security → Microphone.",
+                                            barLabel: "Allow microphone access")
+        let access = authorization()
+        guard access == .authorized || access == .notDetermined else { throw permissionError }
+        segments = []
+        remainingDuration = 120
+        if access == .notDetermined {
+            pendingTask = Task {
+                let granted = await requestAccess()
+                guard !Task.isCancelled else { return }
+                if granted { startConnection() } else { onUnavailable?(permissionError) }
             }
-        } catch {
-            let failure = error as NSError
-            logger.error("Microphone startup failed: \(failure.domain, privacy: .public) \(failure.code)")
-            throw VoiceBarError("Couldn’t start the microphone. \(failure.localizedDescription)",
-                                barLabel: "Check microphone and try again")
-        }
-        self.storage = storage
-        self.engine = engine
+        } else { startConnection() }
     }
 
-    func stop() throws -> RecordedAudio? {
-        let captured = storage
-        cancel()
-        return try captured?.snapshot()
+    private func startConnection() {
+        recoveryDeadline = clock.now.advanced(by: .seconds(12))
+        connect()
+    }
+
+    func stop() -> RecordedAudio? {
+        retireAttempt()
+        defer { segments = nil }
+        return segments.map { RecordedAudio(segments: $0) }
     }
 
     func cancel() {
-        let active = engine
+        segments = nil
+        retireAttempt()
+    }
+
+    private func connect() {
+        guard let recoveryDeadline else { return }
+        let id = UUID()
+        let storage = AudioStorage(maxDuration: remainingDuration)
+        let stop = startEngine(storage) { [weak self] event in
+            Task { @MainActor in
+                guard let self, self.attempt?.id == id else { return }
+                self.receive(event)
+            }
+        }
+        attempt = Attempt(id: id, storage: storage, stop: stop)
+        let firstBufferDeadline = min(recoveryDeadline, clock.now.advanced(by: .seconds(6)))
+        pendingTask = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: firstBufferDeadline)
+            guard !Task.isCancelled, let self, self.attempt?.id == id else { return }
+            self.retry(after: VoiceBarError("The microphone opened without sending audio.",
+                                            barLabel: "Check your microphone"))
+        }
+    }
+
+    private func receive(_ event: AudioEngineEvent) {
+        switch event {
+        case .input(let update):
+            if recoveryDeadline != nil {
+                recoveryDeadline = nil
+                pendingTask?.cancel()
+                pendingTask = nil
+                logger.notice("Microphone delivered its first audio buffer")
+                onReady?()
+            }
+            if let amplitude = update.amplitude { onAmplitude?(amplitude) }
+        case .configurationChanged:
+            logger.notice("Audio engine configuration changed during dictation")
+            retry(after: VoiceBarError("The audio connection changed and the microphone couldn’t reconnect.",
+                                       barLabel: "Check your microphone"))
+        case .failed(let error):
+            retry(after: error)
+        }
+    }
+
+    private func retry(after error: VoiceBarError) {
+        let reconnecting = recoveryDeadline == nil
+        let deadline = recoveryDeadline ?? clock.now.advanced(by: .seconds(12))
+        retireAttempt()
+        recoveryDeadline = deadline
+        if reconnecting { onConnecting?() }
+        guard recoveryDeadline == deadline else { return }
+
+        // Give Core Audio time to finish switching the route before rebuilding the graph.
+        let retryAt = clock.now.advanced(by: .milliseconds(180))
+        guard retryAt < deadline else {
+            recoveryDeadline = nil
+            logger.error("Microphone did not reconnect within the recovery window")
+            onUnavailable?(error)
+            return
+        }
+        pendingTask = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: retryAt)
+            guard !Task.isCancelled, let self, self.recoveryDeadline == deadline else { return }
+            if self.clock.now < deadline {
+                self.connect()
+            } else {
+                self.recoveryDeadline = nil
+                self.onUnavailable?(error)
+            }
+        }
+    }
+
+    private func retireAttempt() {
+        pendingTask?.cancel()
+        pendingTask = nil
+        recoveryDeadline = nil
+        guard let active = attempt else { return }
+        attempt = nil
+        let captured = active.storage.seal()
+        active.stop()
+        segments?.append(contentsOf: captured)
+        remainingDuration = max(0, remainingDuration - captured.reduce(0) { $0 + $1.duration })
+    }
+}
+
+/// Opening or stopping the audio graph can block while Bluetooth switches modes.
+private final class MicrophoneEngine: @unchecked Sendable {
+    private static let queue = DispatchQueue(label: "app.lisan.mac.microphone-engine", qos: .userInitiated)
+    private static let logger = Logger(subsystem: "app.lisan.mac", category: "Microphone")
+    private let stopLock = NSLock()
+    private var stopRequested = false
+    // Accessed only on the shared serial queue, including when replacing an engine.
+    private var engine: AVAudioEngine?
+    private var session: AVCaptureSession?
+    private var receiver: MicrophoneSampleReceiver?
+    private var observers: [NSObjectProtocol] = []
+
+    static func start(storage: AudioStorage,
+                      report: @escaping @Sendable (AudioEngineEvent) -> Void) -> (() -> Void) {
+        let attempt = MicrophoneEngine()
+        queue.async { attempt.open(storage: storage, report: report) }
+        return { attempt.requestStop() }
+    }
+
+    private func open(storage: AudioStorage, report: @escaping @Sendable (AudioEngineEvent) -> Void) {
+        guard !stopLock.withLock({ stopRequested }) else { return }
+        if let device = AVCaptureDevice.default(for: .audio) {
+            do {
+                try openInput(device, storage: storage, report: report)
+            } catch {
+                close()
+                report(.failed(VoiceBarError(error.localizedDescription, barLabel: "Couldn’t open microphone")))
+            }
+            return
+        }
+        // Some Core Audio virtual inputs are unavailable through AVCaptureDevice.
+        let engine = AVAudioEngine()
+        observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                                           queue: nil) { _ in
+            report(.configurationChanged)
+        })
+        do {
+            try LisanMicrophone.start(engine) { @Sendable buffer, _ in
+                do {
+                    if let update = try storage.append(buffer) { report(.input(update)) }
+                } catch {
+                    report(.failed(VoiceBarError(error.localizedDescription, barLabel: "Check your microphone")))
+                }
+            }
+            self.engine = engine
+        } catch {
+            close()
+            let failure = error as NSError
+            Self.logger.error("Microphone startup failed: \(failure.domain, privacy: .public) \(failure.code)")
+            report(.failed(VoiceBarError("Couldn’t start the microphone. \(failure.localizedDescription)",
+                                         barLabel: "Check your microphone")))
+        }
+    }
+
+    private func openInput(_ device: AVCaptureDevice, storage: AudioStorage,
+                           report: @escaping @Sendable (AudioEngineEvent) -> Void) throws {
+        let input = try AVCaptureDeviceInput(device: device)
+        let session = AVCaptureSession()
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMIsFloatKey: true,
+                                AVLinearPCMBitDepthKey: 32, AVNumberOfChannelsKey: 1,
+                                AVSampleRateKey: 16_000, AVLinearPCMIsBigEndianKey: false,
+                                AVLinearPCMIsNonInterleaved: false]
+        guard session.canAddInput(input) else { throw VoiceBarError("macOS could not connect the selected microphone.") }
+        session.addInput(input)
+        guard session.canAddOutput(output) else { throw VoiceBarError("macOS could not deliver microphone samples.") }
+        session.addOutput(output)
+        let receiver = MicrophoneSampleReceiver(storage: storage, report: report)
+        output.setSampleBufferDelegate(receiver, queue: receiver.queue)
+        self.receiver = receiver
+        self.session = session
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session,
+                                             queue: nil) { notification in
+            let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            report(.failed(VoiceBarError(error?.localizedDescription ?? "Microphone capture stopped.")))
+        })
+        observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: device,
+                                             queue: nil) { _ in report(.configurationChanged) })
+        guard !stopLock.withLock({ stopRequested }) else { return }
+        session.startRunning()
+        guard session.isRunning else { throw VoiceBarError("macOS couldn’t start the selected microphone.") }
+    }
+
+    private func requestStop() {
+        stopLock.withLock { stopRequested = true }
+        Self.queue.async { self.close() }
+    }
+
+    private func close() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+        session?.stopRunning()
+        session = nil
+        receiver = nil
+        if let engine { LisanMicrophone.stop(engine) }
         engine = nil
-        storage = nil
-        if let active { LisanMicrophone.stop(active) }
+    }
+}
+
+final class MicrophoneSampleReceiver: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    let queue = DispatchQueue(label: "app.lisan.mac.microphone-samples", qos: .userInitiated)
+    private let storage: AudioStorage
+    private let report: @Sendable (AudioEngineEvent) -> Void
+
+    init(storage: AudioStorage, report: @escaping @Sendable (AudioEngineEvent) -> Void) {
+        self.storage = storage
+        self.report = report
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        receive(sampleBuffer)
+    }
+
+    func receive(_ sampleBuffer: CMSampleBuffer) {
+        let count = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard count > 0, CMSampleBufferDataIsReady(sampleBuffer) else { return }
+        guard count <= Int(Int32.max), let description = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let buffer = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(cmAudioFormatDescription: description),
+                                            frameCapacity: AVAudioFrameCount(count)) else {
+            report(.failed(VoiceBarError("Couldn’t read the microphone’s audio format.")))
+            return
+        }
+        buffer.frameLength = AVAudioFrameCount(count)
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer, at: 0, frameCount: Int32(count),
+                                                                  into: buffer.mutableAudioBufferList)
+        guard status == noErr else {
+            report(.failed(VoiceBarError("Couldn’t read microphone samples (error \(status)).")))
+            return
+        }
+        do {
+            if let update = try storage.append(buffer) { report(.input(update)) }
+        } catch {
+            report(.failed(VoiceBarError(error.localizedDescription)))
+        }
     }
 }

@@ -91,7 +91,7 @@ final class ShortcutMonitorTests: XCTestCase {
     }
 
     func testSlackActionRecognizedWhileMainThreadIsBusy() async throws {
-        // Emulate a Fn + S press while microphone startup occupies the main thread.
+        // Emulate a Fn + S press while the main thread is busy targeting an editor.
         // The letter event can lack secondaryFn even though physical Fn is still held.
         var sequence: [String] = []
         let input = ShortcutInput(shortcuts: [.function], actionKeys: [1], recording: false) { output in

@@ -147,7 +147,7 @@ final class ShortcutMonitor {
         canSuppressGlobalKeys = active
         logger.notice("Installed shortcut listener; active=\(active, privacy: .public)")
         // The input callback must still see an action key while the main thread
-        // queries another app's AX tree or starts the microphone.
+        // queries another app's AX tree.
         let thread = Thread { next.run(source: source) }
         thread.name = "Lisan keyboard listener"
         thread.qualityOfService = .userInteractive

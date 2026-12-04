@@ -1,12 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Pure logic and all AppKit code compile without downloading model weights.
-VOICEBAR_PREVIEW=1 swift run "$@" VoiceBarCoreTests
-VOICEBAR_PREVIEW=1 swift build "$@" --product lisan
-# The native tests import the app and use XCTest from full Xcode.
-if xcrun --find xctest >/dev/null 2>&1; then
-    VOICEBAR_PREVIEW=1 swift test "$@"
-else
-    echo "Skipping native listener tests (XCTest requires full Xcode)."
+# Test the same dependency configuration that the caller will package.
+if ! xcrun --find xctest >/dev/null 2>&1; then
+    echo "Select full Xcode to run the required native regression tests." >&2
+    exit 1
 fi
+swift run "$@" VoiceBarCoreTests
+swift test "$@"

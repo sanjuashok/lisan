@@ -7,6 +7,8 @@ struct OpenRouterSettingsView: View {
     @State private var hasKey = false
     @State private var changingKey = false
     @State private var keyFeedback: String?
+    @FocusState private var field: Field?
+    private enum Field { case key, instructions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -16,8 +18,11 @@ struct OpenRouterSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField(hasKey ? "Replace saved API key" : "OpenRouter API key", text: $pendingKey)
+                    .focused($field, equals: .key)
+                    .modifier(MaterialField(focused: field == .key))
                     .onSubmit { if !pendingKey.isEmpty && !changingKey { updateKey(remove: false) } }
                 Button("Save key") { updateKey(remove: false) }
+                    .buttonStyle(MaterialButtonStyle(filled: true))
                     .disabled(changingKey || pendingKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if hasKey {
                     Button("Remove key") { updateKey(remove: true) }.disabled(changingKey)
@@ -30,7 +35,9 @@ struct OpenRouterSettingsView: View {
             }
             Text("Editing instructions").fontWeight(.medium)
             TextField("How should OpenRouter edit your dictation?", text: $instructions, axis: .vertical)
-                .lineLimit(2...7).textFieldStyle(.roundedBorder)
+                .lineLimit(2...7)
+                .focused($field, equals: .instructions)
+                .modifier(MaterialField(focused: field == .instructions))
         }
         .task {
             do { hasKey = try await OpenRouterKeychain.shared.hasKey() }

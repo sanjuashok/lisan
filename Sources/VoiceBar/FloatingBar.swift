@@ -36,10 +36,10 @@ final class FloatingBar {
         state.$canChooseNote.sink { [weak self] enabled in
             self?.panel.ignoresMouseEvents = !enabled
         }.store(in: &subscriptions)
-        state.$phase.dropFirst().sink { [weak self, weak state] phase in
-            guard phase.expanded, state?.enabled == true else { return }
+        state.$phase.map(\.expanded).removeDuplicates().dropFirst().sink { [weak self, weak state] expanded in
+            guard expanded, state?.enabled == true else { return }
             // Another app/Space can obscure or hide the idle panel. Re-present
-            // each active state without making the panel key or activating Lisan.
+            // it without making the panel key or activating Lisan.
             self?.panel.orderFrontRegardless()
         }.store(in: &subscriptions)
         position(on: NSScreen.main)
@@ -49,9 +49,10 @@ final class FloatingBar {
         screen = target ?? screen ?? NSScreen.main
         guard let screen else { return }
         // Fixed transparent host keeps the pill's center stable throughout its animation.
-        panel.setFrame(NSRect(x: screen.visibleFrame.midX - 154,
-                              y: screen.visibleFrame.minY + BarGeometry.dockGap - 8,
-                              width: 308, height: 50), display: true)
+        let frame = NSRect(x: screen.visibleFrame.midX - 154,
+                           y: screen.visibleFrame.minY + BarGeometry.dockGap - 8,
+                           width: 308, height: 50)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
     func setVisible(_ visible: Bool) {
         if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
@@ -61,14 +62,12 @@ final class FloatingBar {
 struct VoiceBarView: View {
     @ObservedObject var state: AppState
     var onSaveAsNote: () -> Void = {}
-    private let orange = Color(red: 198 / 255, green: 93 / 255, blue: 50 / 255)
-    private let cream = Color(red: 1, green: 244 / 255, blue: 230 / 255)
+    private var colors = MaterialPalette()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            Capsule().fill(orange)
-                .overlay(Capsule().stroke(.white.opacity(state.phase == .listening ? 0.2 : 0), lineWidth: 1))
+            Capsule().fill(colors.primary)
             if state.phase.expanded {
                 HStack(spacing: 8) {
                     Image(systemName: icon).font(.system(size: 12, weight: .medium))
@@ -81,7 +80,7 @@ struct VoiceBarView: View {
                     } else if state.phase == .processing {
                         ProcessingPulse(reduceMotion: reduceMotion).frame(width: 70, height: 16)
                     }
-                    if state.phase == .listening && state.canChooseNote {
+                    if state.phase.isCapturing && state.canChooseNote {
                         Button(action: onSaveAsNote) {
                             HStack(spacing: 4) {
                                 Image(systemName: state.savingAsNote ? "checkmark" : "note.text")
@@ -89,7 +88,8 @@ struct VoiceBarView: View {
                             }
                             .font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 7).frame(height: 24)
-                            .background(cream.opacity(state.savingAsNote ? 0.25 : 0.12), in: Capsule())
+                            .foregroundStyle(colors.onContainer)
+                            .background(colors.container, in: Capsule())
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -100,16 +100,19 @@ struct VoiceBarView: View {
                     Text((state.activeShortcut ?? state.shortcut).badge)
                         .font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(cream.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
+                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(colors.onPrimary.opacity(0.55)) }
                 }
-                .padding(.horizontal, 14).foregroundStyle(cream)
+                .padding(.horizontal, 14)
+                .frame(width: BarGeometry.activeWidth)
+                .foregroundStyle(colors.onPrimary)
                 .transition(.opacity)
             }
         }
         .frame(width: state.phase.expanded ? BarGeometry.activeWidth : BarGeometry.idleWidth,
                height: state.phase.expanded ? BarGeometry.activeHeight : BarGeometry.idleHeight)
+        .clipShape(Capsule())
         .shadow(color: .black.opacity(state.phase.expanded ? 0.13 : 0.05), radius: state.phase.expanded ? 5 : 2, y: 2)
-        .animation(reduceMotion ? nil : .easeOut(duration: BarGeometry.animationDuration), value: state.phase)
+        .animation(reduceMotion ? nil : .easeOut(duration: BarGeometry.animationDuration), value: state.phase.expanded)
         .frame(width: 308, height: 50, alignment: .bottom)
         .offset(y: -8)
         .accessibilityElement(children: .contain)
@@ -117,19 +120,21 @@ struct VoiceBarView: View {
     }
     private var icon: String {
         if state.shortcutTestActive && state.phase == .listening { return "keyboard" }
-        if state.savingAsNote && state.phase != .failure { return "note.text" }
+        if state.savingAsNote && state.phase != .failure && state.phase != .microphoneInterrupted { return "note.text" }
         switch state.phase {
-        case .idle, .listening: return "mic.fill"
+        case .idle, .connecting, .listening: return "mic.fill"
         case .processing: return "ellipsis"
         case .complete: return "checkmark"
-        case .failure: return "exclamationmark.circle"
+        case .failure, .microphoneInterrupted: return "exclamationmark.circle"
         }
     }
     private var label: String {
         if state.shortcutTestActive && state.phase == .listening { return "Shortcut test" }
         switch state.phase {
         case .idle: return ""
+        case .connecting: return "Connecting microphone…"
         case .listening: return "Listening…"
+        case .microphoneInterrupted: return "Mic unavailable · release"
         case .processing: return state.savingAsNote ? "Saving as note" : "Processing…"
         case .complete: return state.completionLabel
         case .failure: return state.failureLabel

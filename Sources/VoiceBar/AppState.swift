@@ -49,12 +49,20 @@ final class AppState: ObservableObject {
     @Published var completionLabel = "Inserted"
     @Published var failureLabel = ""
 
+    var usesRegularShortcutKeys: Bool {
+        !shortcutActions.actions.isEmpty || shortcuts.contains { $0.keyCode != nil }
+    }
+
+    var needsInputMonitoring: Bool {
+        enabled && !inputMonitoringGranted && (!shortcutAvailable || usesRegularShortcutKeys)
+    }
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
     case notes = "Notes", settings = "Settings"
     var id: Self { self }
-    var icon: String { self == .notes ? "note.text" : "slider.horizontal.3" }
+    var icon: String { self == .notes ? "doc" : "gearshape" }
+    var selectedIcon: String { self == .notes ? "doc.fill" : "gearshape.fill" }
 }
 
 struct VoiceBarError: LocalizedError {

@@ -13,6 +13,7 @@ struct ShortcutActionSettings: View {
     }
     @State private var editor: ActionEditorItem?
     @State private var errorMessage: String?
+    private var colors = MaterialPalette()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -26,9 +27,10 @@ struct ShortcutActionSettings: View {
             ForEach(store.actions) { action in
                 HStack {
                     Text(ShortcutKeyName.label(for: action.keyCode))
-                        .font(.system(.body, design: .rounded).weight(.medium))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(colors.onContainer)
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+                        .background(colors.container, in: RoundedRectangle(cornerRadius: 6))
                     Text(action.destination.title).lineLimit(1).help(action.destination.title)
                     Spacer()
                     Button("Edit") { editor = ActionEditorItem(action: action) }
@@ -36,7 +38,8 @@ struct ShortcutActionSettings: View {
                     Button {
                         do { try store.remove(keyCode: action.keyCode) }
                         catch { errorMessage = error.localizedDescription }
-                    } label: { Image(systemName: "trash") }
+                    } label: { Image(systemName: "trash").foregroundStyle(colors.secondary) }
+                        .buttonStyle(MaterialIconButtonStyle())
                         .help("Remove action").accessibilityLabel("Remove \(action.destination.title)")
                 }
                 if action.keyCode == heldKey {
@@ -45,7 +48,7 @@ struct ShortcutActionSettings: View {
                 }
             }
             Button { editor = ActionEditorItem(action: nil) } label: { Label("Add action", systemImage: "plus") }
-            if let errorMessage { Text(errorMessage).font(.callout).foregroundStyle(.red) }
+            if let errorMessage { Text(errorMessage).font(.callout).foregroundStyle(colors.error) }
         }
         .sheet(item: $editor) { item in
             ShortcutActionEditor(store: store, action: item.action, heldKey: heldKey)
@@ -70,6 +73,8 @@ private struct ShortcutActionEditor: View {
     @State private var application: URL?
     @State private var workflowName: String
     @State private var saveError: String?
+    @FocusState private var workflowFocused: Bool
+    private var colors = MaterialPalette()
 
     init(store: ShortcutActionStore, action: ShortcutAction?, heldKey: UInt16?) {
         self.store = store
@@ -108,7 +113,7 @@ private struct ShortcutActionEditor: View {
                 keyMenu("Function keys", codes: ShortcutKeyName.functionKeys)
                 keyMenu("Keypad", codes: ShortcutKeyName.keypadKeys)
             }
-            if keyInUse { Text("This key already has an action.").foregroundStyle(.red).font(.callout) }
+            if keyInUse { Text("This key already has an action.").foregroundStyle(colors.error).font(.callout) }
             if keyCode == heldKey {
                 Text("Choose an additional key you can press while holding your dictation shortcut.").font(.callout)
             }
@@ -123,16 +128,23 @@ private struct ShortcutActionEditor: View {
                 }
             } else {
                 TextField("Name in Apple Shortcuts", text: $workflowName)
-                    .textFieldStyle(.roundedBorder)
+                    .focused($workflowFocused)
+                    .modifier(MaterialField(focused: workflowFocused))
             }
-            if let saveError { Text(saveError).font(.callout).foregroundStyle(.red) }
+            if let saveError { Text(saveError).font(.callout).foregroundStyle(colors.error) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(!canSave)
+                Button("Save") { save() }
+                    .buttonStyle(MaterialButtonStyle(filled: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave)
             }
         }
         .padding(22).frame(width: 400)
+        .foregroundStyle(colors.text)
+        .buttonStyle(MaterialButtonStyle())
+        .background(colors.surface)
     }
 
     private func keyMenu(_ title: String, codes: [UInt16], sorted: Bool = false) -> some View {
