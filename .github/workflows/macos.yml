@@ -9,7 +9,5 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-      - name: Core regression checks and native UI build
-        run: ./scripts/test.sh
-      - name: Build production app with FluidAudio and Foundation Models
+      - name: Test and build the production app
         run: ./scripts/build-app.sh

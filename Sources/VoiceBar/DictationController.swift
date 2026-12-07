@@ -15,13 +15,17 @@ final class DictationController {
     private var subscriptions = Set<AnyCancellable>()
     private var target: TextInsertion.Target?
     private var processingTask: Task<Void, Never>?
+    private var live: LiveRecognition?
+    private var earlyEdit: EarlyCleanup?
+    private var liveTask: Task<LiveRecognition.Result, Error>?
+    private var hasDecoded = false
+    private var capturingTiming: DictationTiming?
     private var feedbackTask: Task<Void, Never>?
     private var limitTask: Task<Void, Never>?
     private var setupTask: Task<Void, Never>?
     private var sessionID = UUID()
     private var capturedAt = Date()
     private var captureTimeZone = TimeZone.current
-    private var insertionTestActive = false
     private var microphoneError: VoiceBarError?
     private let shortcutLog = Logger(subsystem: "app.lisan.mac", category: "Shortcuts")
     private var listenerHealthTimer: Timer?
@@ -33,6 +37,8 @@ final class DictationController {
         bar.onSaveAsNote = { [weak self] in self?.chooseNote() }
         recorder.onConnecting = { [weak self] in
             guard let self, self.state.phase == .listening else { return }
+            self.capturingTiming?.reconnected = true
+            self.state.liveTranscript = ""
             self.state.amplitude = 0
             self.state.phase = .connecting
         }
@@ -43,6 +49,7 @@ final class DictationController {
         recorder.onAmplitude = { [weak self] amplitude in
             guard let self, self.state.phase == .listening else { return }
             self.state.amplitude = amplitude
+            self.tryEarlyCleanup()
         }
         recorder.onUnavailable = { [weak self] error in
             guard let self, self.state.phase == .connecting else { return }
@@ -60,7 +67,7 @@ final class DictationController {
                 self.state.activeShortcut = self.keyboard.deliveredShortcut
                 self.begin()
             } else {
-                self.finish()
+                self.finish(release: self.keyboard.deliveredEventTime)
             }
         }
         keyboard.onCancel = { [weak self] in self?.cancel() }
@@ -269,15 +276,10 @@ final class DictationController {
         state.status = "Shortcut test active. No audio is recorded."
     }
 
-    func startInsertionTest() {
-        cancel()
-        insertionTestActive = true
-        state.status = "Click a text field in another app, then press and release \(state.shortcut.title). lisan will insert ‘lisan insertion test.’ without recording audio. Escape cancels."
-    }
-
     private func begin() {
         guard state.enabled, !state.phase.isCapturing, state.phase != .processing else { return }
         feedbackTask?.cancel()
+        state.liveTranscript = ""
         state.savingAsNote = false
         state.canChooseNote = false
         #if VOICEBAR_PREVIEW
@@ -300,21 +302,41 @@ final class DictationController {
             }
             return
         }
+        capturingTiming = DictationTiming()
+        capturingTiming?.streamingRequested = state.streamDuringSpeech
+        capturingTiming?.firstDecode = !hasDecoded
+        capturingTiming?.requestedCleanup = OpenRouterPreferences.activeInstructions() != nil ? .openRouter : state.smartCleanup ? .apple : .basic
         do {
             target = try insertion.capture(shortcut: state.activeShortcut ?? state.shortcut)
-            if insertionTestActive && target == nil {
-                throw VoiceBarError("Click a text field to run the insertion test.")
-            }
             state.savingAsNote = target == nil
-            state.canChooseNote = !insertionTestActive
+            capturingTiming?.noteRequested = state.savingAsNote
+            state.canChooseNote = true
             capturedAt = Date()
             captureTimeZone = .current
             bar.position(on: target?.screen)
             state.amplitude = 0
-            state.phase = insertionTestActive ? .listening : .connecting
-            if insertionTestActive { return }
+            state.phase = .connecting
             sessionID = UUID()
-            try recorder.start()
+            let editorID = target.flatMap { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier }
+            switch editorID {
+            case "com.apple.TextEdit": capturingTiming?.editor = "TextEdit"
+            case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "org.chromium.Chromium":
+                capturingTiming?.editor = "Chromium"
+            case nil: capturingTiming?.editor = "Notes"
+            default: break
+            }
+            if state.streamDuringSpeech {
+                let id = sessionID
+                let channel = LiveRecognition(collectProvisional: state.earlyCloudCleanup) { [weak self] text in
+                    guard let self, self.sessionID == id, self.live != nil,
+                          self.state.phase == .listening, self.capturingTiming?.reconnected == false,
+                          self.state.liveTranscript != text else { return }
+                    self.state.liveTranscript = text
+                }
+                live = channel
+                liveTask = Task { [speech] in try await speech.stream(channel) }
+            }
+            try recorder.start(live: live)
             limitTask = Task {
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
                 if !Task.isCancelled { finish() }
@@ -323,19 +345,32 @@ final class DictationController {
             target = nil
             state.canChooseNote = false
             recorder.cancel()
+            stopLiveRecognition()
+            if let record = capturingTiming { state.timingHistory.append(record) }
+            capturingTiming = nil
             showError(error)
         }
+    }
+
+    private func tryEarlyCleanup() {
+        guard state.earlyCloudCleanup, earlyEdit == nil, let live,
+              let voiceEnd = recorder.pausedVoiceOffset(), let text = live.provisionalText(covering: voiceEnd),
+              let instructions = OpenRouterPreferences.activeInstructions() else { return }
+        earlyEdit = EarlyCleanup(transcript: text, instructions: instructions)
+        capturingTiming?.earlyRequested = true
     }
 
     private func chooseNote() {
         guard state.phase.isCapturing, state.canChooseNote else { return }
         state.savingAsNote = true
+        capturingTiming?.noteRequested = true
         target?.activity.stop()
         target = nil
     }
 
-    private func finish() {
+    private func finish(release eventTime: Double? = nil) {
         guard state.phase.isCapturing else { return }
+        state.liveTranscript = ""
         state.canChooseNote = false
         if state.shortcutTestActive {
             state.shortcutTestActive = false
@@ -343,34 +378,48 @@ final class DictationController {
             state.status = "Shortcut press and release received. Confirm the bar was visible while holding. No audio was recorded."
             return
         }
-        if insertionTestActive, let target {
-            insertionTestActive = false
-            self.target = nil
-            state.phase = .processing
-            let id = sessionID
-            processingTask = Task {
-                do {
-                    let result = try await insertion.insert("lisan insertion test.", into: target)
-                    guard sessionID == id, !Task.isCancelled else { return }
-                    showInsertionResult(result)
-                } catch {
-                    guard sessionID == id, !Task.isCancelled else { return }
-                    showError(error)
-                }
-            }
-            return
-        }
+        let handler = HostClock.now
+        let release = eventTime ?? handler
         limitTask?.cancel()
         guard let audio = recorder.stop() else { cancel(); return }
+        let sealed = HostClock.now
+        var timing = capturingTiming ?? DictationTiming()
+        capturingTiming = nil
+        timing.audioSeconds = audio.duration
+        timing.automaticStop = eventTime == nil
+        timing.reconnected = audio.reconnected
+        timing.missingFrames = audio.discontinuous
+        timing.speechToRelease = DictationTiming.interval(audio.lastVoiceTime, release)
+        if timing.speechToRelease != nil { timing.clearEndpoint = audio.segments.last?.clearEndpoint }
+        if eventTime != nil { timing.eventDelivery = DictationTiming.interval(release, handler) }
+        timing.captureSeal = sealed - handler
+        let stream = liveTask
+        if let live { timing.unprocessedAudio = max(0, audio.duration - live.recognizedSeconds) }
+        self.live = nil
+        self.liveTask = nil
+        let early = earlyEdit
         let microphoneError = self.microphoneError
         self.microphoneError = nil
         let target = self.target
         let saveAsNote = state.savingAsNote
         let noteDate = capturedAt
         let noteTimeZone = captureTimeZone
-        guard saveAsNote || target != nil else { cancel(); return }
+        guard saveAsNote || target != nil else {
+            stream?.cancel()
+            early?.task.cancel()
+            earlyEdit = nil
+            timing.outcome = .cancelled
+            state.timingHistory.append(timing)
+            cancel()
+            return
+        }
         self.target = nil
         guard audio.duration >= 0.25, audio.peak > 0.003 else {
+            stream?.cancel()
+            early?.task.cancel()
+            earlyEdit = nil
+            timing.outcome = microphoneError == nil ? .silence : .failed
+            state.timingHistory.append(timing)
             if let microphoneError { showError(microphoneError) }
             else {
                 state.status = "No speech detected. Hold the shortcut and try again."
@@ -378,34 +427,77 @@ final class DictationController {
             }
             return
         }
+        state.editorConfirmed = false
         state.phase = .processing
         state.amplitude = 0
         let id = sessionID
         let intelligent = state.smartCleanup
         let cleanupInstructions = state.cleanupInstructions
         processingTask = Task {
-            let start = Date()
+            defer {
+                if Task.isCancelled { timing.outcome = .cancelled }
+                stream?.cancel()
+                early?.task.cancel()
+                if !timing.earlyMatched, let extra = early?.timing.reportedCost {
+                    timing.reportedCloudCost = (timing.reportedCloudCost ?? 0) + extra
+                }
+                if sessionID == id { earlyEdit = nil }
+                state.timingHistory.append(timing)
+            }
             do {
-                let raw = try await speech.transcribe(audio)
                 try Task.checkCancellation()
-                let result = try await speech.postProcess(raw, intelligent: intelligent, instructions: cleanupInstructions)
+                let raw = try await recognize(audio, stream: stream, sealed: sealed, timing: &timing)
+                try Task.checkCancellation()
+                let remote = OpenRouterPreferences.activeInstructions()
+                let allowedEarly = state.earlyCloudCleanup ? early : nil
+                if allowedEarly == nil { early?.task.cancel() }
+                timing.earlyMatched = allowedEarly?.matches(raw, remote) == true
+                timing.requestedCleanup = remote != nil ? .openRouter : intelligent ? .apple : .basic
+                let result = try await speech.postProcess(raw, intelligent: intelligent, instructions: cleanupInstructions,
+                                                          remoteInstructions: remote, early: allowedEarly)
+                timing.actualCleanup = result.route
+                timing.remoteCleanup = result.remoteSeconds
+                timing.remoteFirstByte = result.firstByte
+                timing.remoteTimedOut = result.timedOut
+                timing.reportedCloudCost = result.reportedCost
+                timing.localCleanup = result.localSeconds
+                timing.cleanupFallback = timing.requestedCleanup != result.route
                 try Task.checkCancellation()
                 guard sessionID == id else { return }
                 state.lastCleanupNotice = result.notice
                 let cleaned = result.text
                 guard !cleaned.isEmpty else { throw VoiceBarError("No speech recognized. Try speaking closer to the microphone.") }
-                state.lastTranscript = cleaned
                 let note = VoiceNote(text: cleaned, capturedAt: noteDate, timeZone: noteTimeZone)
+                var noteStart: Double?
                 let delivery = try await state.notes.deliver(note, insert: {
                     guard !saveAsNote, let target else { return nil }
-                    return try await insertion.insert(cleaned, into: target)
-                }, willSave: { self.state.savingAsNote = true })
+                    let prepare = HostClock.now
+                    return try await insertion.insert(cleaned, into: target, onObserved: { [weak self] in
+                        guard let self, self.sessionID == id else { return }
+                        self.state.editorConfirmed = true
+                    }) { paste in
+                        timing.pastePreparation = DictationTiming.interval(prepare, paste.dispatch)
+                        timing.clipboardPreparation = paste.clipboardPreparation
+                        timing.releaseToDispatch = DictationTiming.interval(release, paste.dispatch)
+                        timing.releaseToEditor = DictationTiming.interval(release, paste.observed)
+                        timing.pasteToEditor = DictationTiming.interval(paste.dispatch, paste.observed)
+                        timing.clipboardLifetime = DictationTiming.interval(paste.dispatch, paste.clipboardFinished)
+                    }
+                }, willSave: {
+                    noteStart = HostClock.now
+                    self.state.savingAsNote = true
+                })
                 guard sessionID == id, !Task.isCancelled else { return }
-                state.lastLatency = Date().timeIntervalSince(start)
+                let finished = HostClock.now
                 switch delivery {
                 case .inserted(let result):
+                    timing.outcome = result == .inserted ? .verified : .dispatched
                     showInsertionResult(result, microphoneError: microphoneError)
                 case .saved(let result):
+                    timing.outcome = saveAsNote ? .note : .noteFallback
+                    timing.releaseToNote = DictationTiming.interval(release, finished)
+                    timing.noteWrite = DictationTiming.interval(noteStart, finished)
+                    timing.noteExportFailed = result.exportError != nil
                     if result.exportError != nil { state.completionLabel = "Saved · check file settings" }
                     else { state.completionLabel = microphoneError == nil ? "Note saved" : "Partial note saved" }
                     state.status = result.exportError == nil ? "Note saved in Lisan and appended to your Markdown file." : "Note saved in Lisan. The Markdown file couldn’t be updated; open Settings to retry."
@@ -421,10 +513,53 @@ final class DictationController {
         }
     }
 
+    private func recognize(_ audio: RecordedAudio, stream: Task<LiveRecognition.Result, Error>?,
+                           sealed: Double, timing: inout DictationTiming) async throws -> String {
+        let start = HostClock.now
+        timing.recognitionStartDelay = start - sealed
+        defer { timing.recognitionTail = HostClock.now - start }
+        timing.firstDecode = !hasDecoded
+        hasDecoded = true
+        let raw: String
+        let streamed = try? await withTaskCancellationHandler {
+            try await stream?.value
+        } onCancel: { stream?.cancel() }
+        try Task.checkCancellation()
+        if let streamed, streamed.covers(audio) {
+            raw = streamed.text
+            timing.recognition = .streaming
+        } else {
+            if stream != nil {
+                timing.recognition = audio.duration < Double(LiveRecognition.minimumSamples) / 16_000 ? .shortBatch : .batchFallback
+            }
+            let result = try await speech.transcribe(audio)
+            raw = result.text
+            timing.conversion = result.conversion
+            timing.decoderSetup = result.setup
+            timing.inference = result.inference
+        }
+        return raw
+    }
+
+    private func stopLiveRecognition() {
+        earlyEdit?.task.cancel()
+        earlyEdit = nil
+        live?.finishInput()
+        liveTask?.cancel()
+        liveTask = nil
+        live = nil
+    }
+
     func cancel() {
+        state.liveTranscript = ""
+        if var record = capturingTiming {
+            record.outcome = .cancelled
+            state.timingHistory.append(record)
+            capturingTiming = nil
+        }
+        stopLiveRecognition()
         state.activeShortcut = nil
         state.shortcutTestActive = false
-        insertionTestActive = false
         microphoneError = nil
         sessionID = UUID()
         recorder.cancel()

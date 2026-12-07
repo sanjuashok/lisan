@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct OpenRouterSettingsView: View {
+    @Binding var smartCleanup: Bool
     @AppStorage(OpenRouterPreferences.enabledKey) private var enabled = false
     @AppStorage(OpenRouterPreferences.instructionsKey) private var instructions = OpenRouterPreferences.defaultInstructions
     @State private var pendingKey = ""
@@ -16,6 +17,12 @@ struct OpenRouterSettingsView: View {
                 .disabled((!hasKey && !enabled) || changingKey)
             Text("When enabled, OpenRouter and its model provider receive each transcript and your instructions. Audio stays on this Mac. Requests use GPT-4.1 Mini and your OpenRouter credits.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !enabled {
+                Picker("On-device cleanup", selection: $smartCleanup) {
+                    Text("Basic · fastest").tag(false)
+                    Text("Apple Intelligence when available").tag(true)
+                }
+            }
             HStack {
                 SecureField(hasKey ? "Replace saved API key" : "OpenRouter API key", text: $pendingKey)
                     .focused($field, equals: .key)

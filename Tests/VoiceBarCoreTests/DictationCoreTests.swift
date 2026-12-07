@@ -75,6 +75,7 @@ final class DictationCoreTests {
         recognizer.reset()
         // Broader release handling must not broaden which keys can start Fn.
         XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 56, modifiers: [.function], isRepeat: false, shortcuts: [.function]))
+        XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 63, modifiers: [.function], isRepeat: false, shortcuts: [.function]), true)
     }
     func testAlternateShortcutEndsWhenModifierReleased() {
         var recognizer = ShortcutRecognizer()
@@ -84,20 +85,6 @@ final class DictationCoreTests {
         XCTAssertEqual(recognizer.receive(.flagsChanged, keyCode: 59, modifiers: [.option], isRepeat: false, shortcuts: [.controlOptionSpace]), false)
         recognizer.reset()
         XCTAssertNil(recognizer.receive(.flagsChanged, keyCode: 59, modifiers: [.control, .option], isRepeat: false, shortcuts: [.controlOptionSpace]))
-    }
-    func testHoldEmitsOnlyOneStartAndOneStop() {
-        var tracker = HoldTracker()
-        XCTAssertNil(tracker.update(pressed: false))
-        XCTAssertEqual(tracker.update(pressed: true), true)
-        XCTAssertNil(tracker.update(pressed: true))
-        XCTAssertEqual(tracker.update(pressed: false), false)
-        XCTAssertNil(tracker.update(pressed: false))
-    }
-    func testNewHoldAfterCancellation() {
-        var tracker = HoldTracker()
-        _ = tracker.update(pressed: true)
-        _ = tracker.update(pressed: false)
-        XCTAssertEqual(tracker.update(pressed: true), true)
     }
     func testFillerRemovalPreservesMeaningfulWordsAndNames() {
         XCTAssertEqual(BasicCleanup.clean("um, I actually like this, uh, a lot"), "I actually like this, a lot.")
@@ -173,8 +160,6 @@ struct CoreTestRunner {
             ("Fn release through another modifier event", tests.testFnReleaseWithDifferentModifierKeyCode),
             ("arrow-key Fn flag filtering", tests.testArrowKeysNeverStartFnDictation),
             ("alternate shortcut modifier release", tests.testAlternateShortcutEndsWhenModifierReleased),
-            ("hold transitions", tests.testHoldEmitsOnlyOneStartAndOneStop),
-            ("hold after cancellation", tests.testNewHoldAfterCancellation),
             ("meaning preservation", tests.testFillerRemovalPreservesMeaningfulWordsAndNames),
             ("silence handling", tests.testSilenceDoesNotBecomePunctuation),
             ("punctuation and paragraphs", tests.testQuestionAndParagraphsRemainIntact),

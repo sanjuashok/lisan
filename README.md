@@ -109,9 +109,11 @@ Under **Settings → Shortcut actions**, assign an additional key to an app or a
 ## Dictate into an app
 
 1. Open an app such as TextEdit and click where you want the text to appear.
-2. Hold **Fn / Globe** (or your alternate shortcut). The orange bar expands while it listens.
-3. Speak naturally, then release the key.
+2. Hold **Fn / Globe** (or your alternate shortcut). The voice bar expands while it listens.
+3. Speak naturally. As Lisan recognizes words, a translucent preview appears above the voice bar. Release the key to dismiss the preview and finish dictation.
 4. Keep the cursor in place while lisan processes your speech. The text appears and the bar shrinks again.
+
+Streaming and live text are on by default. To turn them off, open **Settings → Dictation timing**. The preview is provisional. The final text is cleaned up using your post-processing settings.
 
 Press **Escape** to cancel. Recordings stop automatically after two minutes. Opening lisan Settings also cancels a recording or unfinished dictation.
 
@@ -166,7 +168,7 @@ Editors that do not expose a text cursor use a normal clipboard paste. Keep the 
 
 ## Privacy and current limits
 
-Audio is held in memory, transcribed on your Mac, and discarded after dictation. Only the optional OpenRouter cleanup sends transcript text and editing instructions to an external service. Cleanup preferences are saved locally. The last dictation transcript is kept in memory until replaced or the app quits. Notes persist as text in Lisan's local archive and in the selected Markdown file. If you select a cloud-synced folder, that folder's sync service handles the file.
+Audio is held in memory, transcribed on your Mac, and discarded after dictation. Only the optional OpenRouter cleanup sends transcript text and editing instructions to an external service. Cleanup preferences are saved locally. Live preview text is cleared when you finish or cancel the hold. Notes persist as text in Lisan's local archive and in the selected Markdown file. If you select a cloud-synced folder, that folder's sync service handles the file.
 
 lisan temporarily uses your clipboard to insert text, then restores its previous contents unless you or another app changed the clipboard in the meantime.
 

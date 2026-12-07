@@ -13,6 +13,7 @@ final class AppState: ObservableObject {
     init(notes: NoteStore? = nil) { self.notes = notes ?? NoteStore() }
 
     @Published var phase: BarPhase = .idle
+    @Published var liveTranscript = ""
     @Published var amplitude: Double = 0
     @Published var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "enabled") }
@@ -34,7 +35,6 @@ final class AppState: ObservableObject {
     @Published var preparing = false
     @Published var modelProgress: Double = 0
     @Published var status = "Set up local dictation in Settings."
-    @Published var lastTranscript = ""
     @Published var microphoneGranted = false
     @Published var accessibilityGranted = false
     @Published var inputMonitoringGranted = false
@@ -45,7 +45,14 @@ final class AppState: ObservableObject {
     @Published var lastActionEvent = ""
     @Published var recentModifierEvents: [String] = []
     @Published var shortcutTestActive = false
-    @Published var lastLatency: Double?
+    @Published var earlyCloudCleanup = UserDefaults.standard.bool(forKey: "earlyCloudCleanup") {
+        didSet { UserDefaults.standard.set(earlyCloudCleanup, forKey: "earlyCloudCleanup") }
+    }
+    @Published var editorConfirmed = false
+    let timingHistory = TimingHistory()
+    @Published var streamDuringSpeech = UserDefaults.standard.object(forKey: "streamDuringSpeech") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(streamDuringSpeech, forKey: "streamDuringSpeech") }
+    }
     @Published var completionLabel = "Inserted"
     @Published var failureLabel = ""
 

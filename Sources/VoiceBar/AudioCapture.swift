@@ -7,11 +7,20 @@ struct AudioSegment: Sendable {
     let samples: [Float]
     let sampleRate: Double
     let peak: Float
+    var lastVoiceTime: Double? = nil
+    var discontinuous = false
+    var clearEndpoint = false
     var duration: Double { Double(samples.count) / sampleRate }
 }
 
 struct RecordedAudio: Sendable {
     let segments: [AudioSegment]
+    var reconnected = false
+    var discontinuous: Bool { segments.contains(where: \.discontinuous) }
+    var lastVoiceTime: Double? {
+        guard !reconnected, !discontinuous else { return nil }
+        return segments.last?.lastVoiceTime
+    }
     var duration: Double { segments.reduce(0) { $0 + $1.duration } }
     var peak: Float { segments.map(\.peak).max() ?? 0 }
 }
@@ -27,7 +36,16 @@ final class AudioStorage: @unchecked Sendable {
     private var meterFrames = 0
     private var sealed = false
 
-    init(maxDuration: Double = 120) {
+    private let live: LiveRecognition?
+    private var emitted = 0
+    private var endpoint = AcousticEndpoint()
+    private var expectedStart: Double?
+    private var discontinuous = false
+    private var lastPreviewFrame = 0
+    private var lastPreviewActivity = 0
+
+    init(maxDuration: Double = 120, live: LiveRecognition? = nil) {
+        self.live = live
         remainingDuration = maxDuration
     }
 
@@ -35,7 +53,7 @@ final class AudioStorage: @unchecked Sendable {
         let amplitude: Double?
     }
 
-    func append(_ buffer: AVAudioPCMBuffer) throws -> Update? {
+    func append(_ buffer: AVAudioPCMBuffer, startTime: Double? = nil) throws -> Update? {
         guard buffer.frameLength > 0 else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard !sealed else { return nil }
@@ -48,6 +66,7 @@ final class AudioStorage: @unchecked Sendable {
         }
         let firstBuffer = samples.isEmpty && segments.isEmpty
         if rate != sampleRate {
+            if sampleRate > 0 { live?.preview?.stop(clear: true) }
             completeSegment()
             sampleRate = rate
         }
@@ -55,6 +74,11 @@ final class AudioStorage: @unchecked Sendable {
         let count = min(Int(buffer.frameLength), Int(rate * remainingDuration) - samples.count)
         guard count > 0 else { return nil }
 
+        if let expectedStart, let startTime, abs(startTime - expectedStart) > 0.05 {
+            discontinuous = true
+            live?.preview?.stop(clear: true)
+        }
+        expectedStart = startTime.map { $0 + Double(count) / rate }
         let channelCount = Int(format.channelCount)
         let stride = buffer.stride
         var sum: Float = 0
@@ -63,8 +87,22 @@ final class AudioStorage: @unchecked Sendable {
             for channel in 0..<channelCount { value += channels[channel][frame * stride] }
             value /= Float(channelCount)
             samples.append(value)
+            endpoint.add(value, frame: frame, rate: rate, startTime: startTime)
             peak = max(peak, abs(value))
             sum += value * value
+        }
+        if let live, rate == 16_000 {
+            while samples.count - emitted >= 4_000 {
+                live.send(Array(samples[emitted..<(emitted + 4_000)]))
+                emitted += 4_000
+            }
+        }
+        if let preview = live?.preview, !discontinuous, segments.isEmpty, endpoint.sustainedActivity,
+           endpoint.voicedWindows > lastPreviewActivity,
+           samples.count - lastPreviewFrame >= Int(rate * (lastPreviewFrame == 0 ? 0.65 : 0.8)) {
+            lastPreviewFrame = samples.count
+            lastPreviewActivity = endpoint.voicedWindows
+            preview.request(from: self)
         }
         meterFrames += count
         // At most 30 meter updates per second. The first buffer also signals readiness.
@@ -76,6 +114,24 @@ final class AudioStorage: @unchecked Sendable {
         return Update(amplitude: min(1, max(0, (20 * log10(max(rms, 0.00001)) + 55) / 45)))
     }
 
+    func pausedVoiceOffset() -> Double? {
+        lock.withLock {
+            guard !sealed, !discontinuous, segments.isEmpty, sampleRate == 16_000,
+                  let end = expectedStart, let voice = endpoint.lastVoiceTime,
+                  end - voice >= 0.4, HostClock.now - end < 0.35 else { return nil }
+            return max(0, Double(samples.count) / sampleRate - (end - voice))
+        }
+    }
+
+    /// Only the decoder worker reads this snapshot. A delayed preview always
+    /// catches up to the current words without queuing stale audio buffers.
+    func previewSegment() -> AudioSegment? {
+        lock.withLock {
+            guard !sealed, !discontinuous, segments.isEmpty, endpoint.sustainedActivity else { return nil }
+            return AudioSegment(samples: Array(samples.suffix(Int(8 * sampleRate))), sampleRate: sampleRate, peak: peak)
+        }
+    }
+
     func seal() -> [AudioSegment] {
         lock.lock(); defer { lock.unlock() }
         sealed = true
@@ -85,7 +141,16 @@ final class AudioStorage: @unchecked Sendable {
 
     private func completeSegment() {
         guard !samples.isEmpty else { return }
-        let segment = AudioSegment(samples: samples, sampleRate: sampleRate, peak: peak)
+        if let live, sampleRate == 16_000, emitted < samples.count {
+            live.send(Array(samples[emitted...]))
+        }
+        emitted = 0
+        let segment = AudioSegment(samples: samples, sampleRate: sampleRate, peak: peak,
+                                   lastVoiceTime: endpoint.lastVoiceTime, discontinuous: discontinuous,
+                                   clearEndpoint: endpoint.clearSignal)
+        expectedStart = nil
+        discontinuous = false
+        endpoint = AcousticEndpoint()
         segments.append(segment)
         remainingDuration = max(0, remainingDuration - segment.duration)
         samples = []
@@ -116,6 +181,8 @@ final class AudioCapture {
     private let logger = Logger(subsystem: "app.lisan.mac", category: "Microphone")
     private let clock = ContinuousClock()
     private var segments: [AudioSegment]?
+    private var live: LiveRecognition?
+    private var reconnected = false
     private var remainingDuration: Double = 120
     private var attempt: Attempt?
     private var pendingTask: Task<Void, Never>?
@@ -133,13 +200,15 @@ final class AudioCapture {
         self.requestAccess = requestAccess
     }
 
-    func start() throws {
+    func start(live: LiveRecognition? = nil) throws {
         guard segments == nil else { throw VoiceBarError("A recording is already active.") }
         let permissionError = VoiceBarError("Enable Lisan under System Settings → Privacy & Security → Microphone.",
                                             barLabel: "Allow microphone access")
         let access = authorization()
         guard access == .authorized || access == .notDetermined else { throw permissionError }
         segments = []
+        self.live = live
+        reconnected = false
         remainingDuration = 120
         if access == .notDetermined {
             pendingTask = Task {
@@ -155,21 +224,30 @@ final class AudioCapture {
         connect()
     }
 
+    func pausedVoiceOffset() -> Double? {
+        guard !reconnected else { return nil }
+        return attempt?.storage.pausedVoiceOffset()
+    }
+
     func stop() -> RecordedAudio? {
         retireAttempt()
+        live?.finishInput()
+        live = nil
         defer { segments = nil }
-        return segments.map { RecordedAudio(segments: $0) }
+        return segments.map { RecordedAudio(segments: $0, reconnected: reconnected) }
     }
 
     func cancel() {
         segments = nil
         retireAttempt()
+        live?.finishInput()
+        live = nil
     }
 
     private func connect() {
         guard let recoveryDeadline else { return }
         let id = UUID()
-        let storage = AudioStorage(maxDuration: remainingDuration)
+        let storage = AudioStorage(maxDuration: remainingDuration, live: live)
         let stop = startEngine(storage) { [weak self] event in
             Task { @MainActor in
                 guard let self, self.attempt?.id == id else { return }
@@ -207,6 +285,8 @@ final class AudioCapture {
     }
 
     private func retry(after error: VoiceBarError) {
+        reconnected = true
+        live?.preview?.stop(clear: true)
         let reconnecting = recoveryDeadline == nil
         let deadline = recoveryDeadline ?? clock.now.advanced(by: .seconds(12))
         retireAttempt()
@@ -284,9 +364,10 @@ private final class MicrophoneEngine: @unchecked Sendable {
             report(.configurationChanged)
         })
         do {
-            try LisanMicrophone.start(engine) { @Sendable buffer, _ in
+            try LisanMicrophone.start(engine) { @Sendable buffer, time in
                 do {
-                    if let update = try storage.append(buffer) { report(.input(update)) }
+                    let start = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : nil
+                    if let update = try storage.append(buffer, startTime: start) { report(.input(update)) }
                 } catch {
                     report(.failed(VoiceBarError(error.localizedDescription, barLabel: "Check your microphone")))
                 }
@@ -314,7 +395,7 @@ private final class MicrophoneEngine: @unchecked Sendable {
         session.addInput(input)
         guard session.canAddOutput(output) else { throw VoiceBarError("macOS could not deliver microphone samples.") }
         session.addOutput(output)
-        let receiver = MicrophoneSampleReceiver(storage: storage, report: report)
+        let receiver = MicrophoneSampleReceiver(storage: storage, clock: { [weak session] in session?.synchronizationClock }, report: report)
         output.setSampleBufferDelegate(receiver, queue: receiver.queue)
         self.receiver = receiver
         self.session = session
@@ -352,7 +433,10 @@ final class MicrophoneSampleReceiver: NSObject, AVCaptureAudioDataOutputSampleBu
     private let storage: AudioStorage
     private let report: @Sendable (AudioEngineEvent) -> Void
 
-    init(storage: AudioStorage, report: @escaping @Sendable (AudioEngineEvent) -> Void) {
+    private let clock: () -> CMClock?
+    init(storage: AudioStorage, clock: @escaping () -> CMClock? = { nil },
+         report: @escaping @Sendable (AudioEngineEvent) -> Void) {
+        self.clock = clock
         self.storage = storage
         self.report = report
     }
@@ -379,7 +463,11 @@ final class MicrophoneSampleReceiver: NSObject, AVCaptureAudioDataOutputSampleBu
             return
         }
         do {
-            if let update = try storage.append(buffer) { report(.input(update)) }
+            let start = clock().map {
+                CMSyncConvertTime(CMSampleBufferGetPresentationTimeStamp(sampleBuffer), from: $0,
+                                  to: CMClockGetHostTimeClock()).seconds
+            }
+            if let update = try storage.append(buffer, startTime: start) { report(.input(update)) }
         } catch {
             report(.failed(VoiceBarError(error.localizedDescription)))
         }

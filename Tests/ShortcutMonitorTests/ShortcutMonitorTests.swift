@@ -96,7 +96,7 @@ final class ShortcutMonitorTests: XCTestCase {
         var sequence: [String] = []
         let input = ShortcutInput(shortcuts: [.function], actionKeys: [1], recording: false) { output in
             switch output {
-            case .hold(let down, _, _): sequence.append(down ? "start" : "finish")
+            case .hold(let down, _, _, _): sequence.append(down ? "start" : "finish")
             case .action(let code): sequence.append("action \(code)")
             default: break
             }
@@ -119,7 +119,7 @@ final class ShortcutMonitorTests: XCTestCase {
         var sequence: [String] = []
         let input = ShortcutInput(shortcuts: [.function, chord], actionKeys: [1], recording: false) { output in
             switch output {
-            case .hold(let down, _, _): sequence.append(down ? "start" : "finish")
+            case .hold(let down, _, _, _): sequence.append(down ? "start" : "finish")
             case .action(let code): sequence.append("action \(code)")
             default: break
             }

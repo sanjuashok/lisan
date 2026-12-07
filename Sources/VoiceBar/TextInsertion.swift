@@ -61,12 +61,23 @@ final class TextInsertion {
         return target
     }
 
-    func insert(_ text: String, into target: Target) async throws -> Result {
+    struct PasteTiming {
+        var clipboardPreparation: Double?
+        var dispatch: Double?
+        var observed: Double?
+        var clipboardFinished: Double?
+    }
+
+    func insert(_ text: String, into target: Target, onObserved: @escaping () -> Void = {},
+                report: (PasteTiming) -> Void = { _ in }) async throws -> Result {
+        var timing = PasteTiming()
+        defer { report(timing) }
         try validate(target)
         try Task.checkCancellation()
         // Use the editor's normal paste action. Some web editors acknowledge an
         // AXSelectedText write without updating their actual document/input state.
         let expected = target.snapshot.selection?.valueAfterInserting(text)
+        let clipboardStart = HostClock.now
         let pasteboard = NSPasteboard.general
         let saved = pasteboard.pasteboardItems?.map { item in
             item.types.compactMap { type -> (NSPasteboard.PasteboardType, Data)? in
@@ -76,6 +87,7 @@ final class TextInsertion {
         } ?? []
         pasteboard.clearContents()
         let copied = pasteboard.setString(text, forType: .string)
+        timing.clipboardPreparation = HostClock.now - clipboardStart
         let changeCount = pasteboard.changeCount
         defer {
             // Do not erase something the user copied while the paste was in flight.
@@ -88,6 +100,7 @@ final class TextInsertion {
                 }
                 if !items.isEmpty { pasteboard.writeObjects(items) }
             }
+            timing.clipboardFinished = HostClock.now
         }
         guard copied else { throw VoiceBarError("Could not prepare the clipboard. Try dictating again.") }
         guard let source = CGEventSource(stateID: .privateState) else {
@@ -98,21 +111,34 @@ final class TextInsertion {
               let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
             throw VoiceBarError("Could not send paste. Check Accessibility access and try dictating again.")
         }
+        let observation: PasteObservation?
+        if let expected, expected != target.snapshot.selection?.value, let element = target.element {
+            observation = PasteObservation(pid: target.pid, element: element, expected: expected, onMatch: onObserved)
+        } else { observation = nil }
+        defer { observation?.stop() }
         down.flags = .maskCommand; up.flags = .maskCommand
         try validate(target)
         try Task.checkCancellation()
         target.activity.stop()
+        let dispatched = HostClock.now
+        timing.dispatch = dispatched
+        observation?.arm()
         down.post(tap: .cgSessionEventTap); up.post(tap: .cgSessionEventTap)
         // Keep the clipboard available while the editor consumes it. Once paste
         // is dispatched, cancellation must not restore the clipboard prematurely.
         // Never retry a dispatched paste: a delayed editor could insert it twice.
-        for attempt in 0..<10 {
+        for offset in [0.016, 0.05, 0.1, 0.2, 0.35, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] {
+            let delay = max(0, dispatched + offset - HostClock.now)
             await withCheckedContinuation { continuation in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { continuation.resume() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { continuation.resume() }
             }
-            if attempt >= 4, let expected, let element = target.element,
-               stringAttribute(element, kAXValueAttribute) == expected {
-                return .inserted
+            observation?.check()
+            timing.observed = observation?.observed
+            if offset >= 0.5 {
+                if timing.observed != nil { return .inserted }
+                // Replacing a selection with identical text exposes no observable change.
+                if observation == nil, let expected, let element = target.element,
+                   stringAttribute(element, kAXValueAttribute) == expected { return .inserted }
             }
         }
         if let element = target.element, let original = target.snapshot.selection,

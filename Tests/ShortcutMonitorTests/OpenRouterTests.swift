@@ -30,6 +30,9 @@ final class OpenRouterTests: XCTestCase {
         }))
         let result = try await local.postProcess("hello world", intelligent: false, instructions: "", remoteInstructions: nil)
         XCTAssertEqual(result.text, "Hello world.")
+        XCTAssertEqual(result.route, .basic)
+        XCTAssertNil(result.remoteSeconds)
+        XCTAssertNotNil(result.localSeconds)
         XCTAssertNil(result.notice)
     }
 
@@ -50,7 +53,42 @@ final class OpenRouterTests: XCTestCase {
         let result = try await speech.postProcess("lisa on is ready", intelligent: false, instructions: "",
                                                   remoteInstructions: "Spell Lisa on as Lisan")
         XCTAssertEqual(result.text, "Lisan is ready.")
+        XCTAssertEqual(result.route, .openRouter)
+        XCTAssertNotNil(result.remoteSeconds)
+        XCTAssertNil(result.localSeconds)
         XCTAssertNil(result.notice)
+    }
+
+    func testMalformedUsageMetadataPreservesTheEdit() async throws {
+        let service = service(status: 200, body: #"{"usage":{"cost":"unknown"},"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Edited."}}]}"#)
+        let result = try await service.postProcess("edited", intelligent: false, instructions: "", remoteInstructions: "")
+        XCTAssertEqual(result.text, "Edited.")
+        XCTAssertEqual(result.route, .openRouter)
+        XCTAssertNil(result.reportedCost)
+    }
+
+    func testEarlyCloudEditRequiresExactFinalInputAndEnabledInstructions() async throws {
+        let body = #"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Early result."}}]}"#
+        let client = OpenRouterClient(readKey: { "test-key" }, send: { request in
+            let response = try XCTUnwrap(HTTPURLResponse(url: XCTUnwrap(request.url), statusCode: 200,
+                                                         httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        })
+        let early = EarlyCleanup(transcript: "café", instructions: "Fix words", client: client)
+        XCTAssertFalse(early.matches("cafe\u{301}", "Fix words"))
+        XCTAssertFalse(early.matches("café", nil))
+        XCTAssertFalse(early.matches("café", "Different instructions"))
+        let service = SpeechService(openRouter: OpenRouterClient(readKey: {
+            XCTFail("Sent a second remote request for an exact match")
+            throw OpenRouterError.missingKey
+        }, send: { _ in throw URLError(.badURL) }))
+        let result = try await service.postProcess("café", intelligent: false, instructions: "",
+                                                   remoteInstructions: "Fix words", early: early)
+        XCTAssertEqual(result.text, "Early result.")
+        let local = try await service.postProcess("new text", intelligent: false, instructions: "",
+                                                  remoteInstructions: nil, early: early)
+        XCTAssertEqual(local.route, .basic)
+        XCTAssertEqual(local.text, "New text.")
     }
 
     func testRejectedAndTruncatedEditsFallBackToLocalText() async throws {
@@ -59,6 +97,9 @@ final class OpenRouterTests: XCTestCase {
             let result = try await service(status: status, body: body).postProcess("hello", intelligent: false,
                                                                                   instructions: "", remoteInstructions: "")
             XCTAssertEqual(result.text, "Hello.")
+            XCTAssertEqual(result.route, .basic)
+            XCTAssertNotNil(result.remoteSeconds)
+            XCTAssertNotNil(result.localSeconds)
             XCTAssertNotNil(result.notice)
         }
     }

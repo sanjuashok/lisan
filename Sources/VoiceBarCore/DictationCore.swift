@@ -11,17 +11,6 @@ public enum BarPhase: Equatable {
     public var isCapturing: Bool { self == .connecting || self == .listening || self == .microphoneInterrupted }
 }
 
-/// Emits one transition per hold, regardless of key repeat or unrelated events.
-public struct HoldTracker {
-    public private(set) var isHeld = false
-    public init() {}
-    public mutating func update(pressed: Bool) -> Bool? {
-        guard pressed != isHeld else { return nil }
-        isHeld = pressed
-        return pressed
-    }
-}
-
 public enum CleanupPrompt {
     public static let maximumCustomLength = 1_000
 

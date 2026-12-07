@@ -3,13 +3,13 @@
 The icon combines rounded audio waveform bars with a tilted planetary ring. The full-color artwork uses lisan’s burnt orange and cream palette. The menu bar uses a matching native template drawing so macOS can display it correctly on light and dark backgrounds.
 
 - Source artwork: [lisan-icon.png](../Sources/VoiceBar/Brand/lisan-icon.png).
-- Menu bar drawing and artwork loading: [BrandIcon.swift](../Sources/VoiceBar/BrandIcon.swift).
+- Menu bar and Settings drawing: [BrandIcon.swift](../Sources/VoiceBar/BrandIcon.swift).
 - The build script creates the ten standard macOS icon sizes and packages `lisan.icns` automatically. No extra image library is needed.
-- The artwork is bundled for both SwiftPM previews and installed apps. Packaged apps load their own artwork directly rather than relying on paths on the developer’s computer.
+- Finder and the Dock use the packaged ICNS file. Settings and the menu bar use the native drawing.
 
 ## Generation
 
-Created with the built-in image generation tool, with a transparent background. The generated source is kept unchanged; Apple’s `sips` and `iconutil` tools resize and package it for macOS. The tiny menu bar version is a native drawing based on the seven bars in the final artwork.
+Created with the built-in image generation tool, with a transparent background. The generated source is kept unchanged; The build uses Apple’s `sips` to resize the artwork and writes the PNGs into the standard and Retina slots of the ICNS file. The tiny menu bar version is a native drawing based on the seven bars in the final artwork.
 
 Prompt:
 

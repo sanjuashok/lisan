@@ -82,8 +82,20 @@ actor OpenRouterKeychain {
     }
 }
 
-private final class OpenRouterSessionDelegate: NSObject, URLSessionTaskDelegate {
-    // A redirect must not forward a transcript or authorization to another endpoint.
+final class OpenRouterNetworkTiming: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var duration: Double?
+    private var cost: Double?
+    var reportedCost: Double? { lock.withLock { cost } }
+    func record(cost: Double?) { lock.withLock { self.cost = cost } }
+    var firstByte: Double? { lock.withLock { duration } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let network = metrics.transactionMetrics.last, let start = network.fetchStartDate,
+              let response = network.responseStartDate else { return }
+        lock.withLock { duration = max(0, response.timeIntervalSince(start)) }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -100,7 +112,7 @@ struct OpenRouterClient {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 20
-        return URLSession(configuration: config, delegate: OpenRouterSessionDelegate(), delegateQueue: nil)
+        return URLSession(configuration: config)
     }()
 
     struct Message: Codable {
@@ -120,24 +132,33 @@ struct OpenRouterClient {
             let finish_reason: String
             let message: Message
         }
+        struct Usage: Decodable { let cost: Double? }
+        let usage: Usage?
         let choices: [Choice]
+        private enum CodingKeys: String, CodingKey { case usage, choices }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            choices = try fields.decode([Choice].self, forKey: .choices)
+            // An unknown billing field must never discard a valid edit.
+            usage = try? fields.decode(Usage.self, forKey: .usage)
+        }
     }
 
-    private let send: (URLRequest) async throws -> (Data, URLResponse)
+    private let send: (URLRequest, OpenRouterNetworkTiming) async throws -> (Data, URLResponse)
     private let readKey: () async throws -> String
 
     init() {
         readKey = { try await OpenRouterKeychain.shared.read() }
-        send = { try await Self.session.data(for: $0) }
+        send = { try await Self.session.data(for: $0, delegate: $1) }
     }
 
     init(readKey: @escaping () async throws -> String,
          send: @escaping (URLRequest) async throws -> (Data, URLResponse)) {
         self.readKey = readKey
-        self.send = send
+        self.send = { request, _ in try await send(request) }
     }
 
-    func edit(_ transcript: String, instructions: String) async throws -> String {
+    func edit(_ transcript: String, instructions: String, timing: OpenRouterNetworkTiming = OpenRouterNetworkTiming()) async throws -> String {
         try Task.checkCancellation()
         let apiKey = try await readKey()
         let preference = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,11 +177,13 @@ struct OpenRouterClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         try Task.checkCancellation()
-        let (data, response) = try await send(request)
+        let (data, response) = try await send(request, timing)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw OpenRouterError.incompleteResponse }
         guard (200..<300).contains(http.statusCode) else { throw OpenRouterError.http(http.statusCode) }
-        guard let choice = (try? JSONDecoder().decode(Response.self, from: data))?.choices.first,
+        let completion = try? JSONDecoder().decode(Response.self, from: data)
+        timing.record(cost: completion?.usage?.cost)
+        guard let choice = completion?.choices.first,
               choice.finish_reason == "stop", choice.message.role == "assistant" else {
             throw OpenRouterError.incompleteResponse
         }

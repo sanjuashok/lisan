@@ -29,6 +29,7 @@ final class ShortcutMonitor {
     }
 
     private(set) var deliveredShortcut: WakeShortcut?
+    private(set) var deliveredEventTime: Double?
     private(set) var canSuppressGlobalKeys = false
     var onAction: ((UInt16) -> Void)?
     var onHold: ((Bool, Scope) -> Void)?
@@ -110,7 +111,8 @@ final class ShortcutMonitor {
             guard let self else { return }
             switch event {
             case let .modifier(key, fn, scope): self.onModifierEvent?(Int64(key), fn, scope)
-            case let .hold(down, chord, scope):
+            case let .hold(down, chord, scope, time):
+                self.deliveredEventTime = time
                 self.deliveredShortcut = chord
                 self.onHold?(down, scope)
                 if !down { self.deliveredShortcut = nil }
@@ -180,7 +182,7 @@ final class ShortcutMonitor {
         default: return false
         }
         return self.input.receive(input, key: event.keyCode, modifiers: ShortcutModifiers(event.modifierFlags),
-                       isRepeat: input == .keyDown && event.isARepeat, scope: scope, canConsume: scope == .local)
+                       isRepeat: input == .keyDown && event.isARepeat, scope: scope, canConsume: scope == .local, time: event.timestamp)
     }
 
 }
@@ -198,7 +200,7 @@ private func handleShortcutTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ 
 final class ShortcutInput: @unchecked Sendable {
     enum Output {
         case modifier(UInt16, Bool, ShortcutMonitor.Scope)
-        case hold(Bool, WakeShortcut?, ShortcutMonitor.Scope)
+        case hold(Bool, WakeShortcut?, ShortcutMonitor.Scope, Double)
         case action(UInt16)
         case cancel
     }
@@ -286,11 +288,11 @@ final class ShortcutInput: @unchecked Sendable {
         let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
         return receive(input, key: UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)),
                        modifiers: ShortcutModifiers(flags), isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-                       scope: .system, canConsume: canConsume)
+                       scope: .system, canConsume: canConsume, time: Double(event.timestamp) / 1e9)
     }
 
     func receive(_ event: WakeKeyEvent, key: UInt16, modifiers: ShortcutModifiers, isRepeat: Bool,
-                         scope: ShortcutMonitor.Scope, canConsume: Bool) -> Bool {
+                         scope: ShortcutMonitor.Scope, canConsume: Bool, time: Double = HostClock.now) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard !retired else { return false }
         let previouslySwallowed = swallowedKeys.contains(key)
@@ -316,7 +318,7 @@ final class ShortcutInput: @unchecked Sendable {
             let chord = transition ? recognizer.active : prior
             let startsWithAction = transition && event == .keyDown && chord?.keyCode == nil
             if !startsWithAction && (transition || !actionPerformed) {
-                enqueue(.hold(transition, chord, scope))
+                enqueue(.hold(transition, chord, scope, time))
             }
             actionPerformed = false
         }

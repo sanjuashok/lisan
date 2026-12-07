@@ -30,6 +30,7 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @ObservedObject var state: AppState
+    @AppStorage(OpenRouterPreferences.enabledKey) private var cloudEnabled = false
     let controller: DictationController
     private var colors = MaterialPalette()
     @State private var loginEnabled = SMAppService.mainApp.status == .enabled
@@ -97,7 +98,7 @@ struct SettingsView: View {
                 }
 
                 section("Post-processing") {
-                    OpenRouterSettingsView()
+                    OpenRouterSettingsView(smartCleanup: $state.smartCleanup)
                     if let notice = state.lastCleanupNotice {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
@@ -144,8 +145,14 @@ struct SettingsView: View {
                     Text("Audio stays on this Mac. Enabling OpenRouter sends the transcript and editing instructions for post-processing.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if let latency = state.lastLatency {
-                    Text(String(format: "Last processing + insertion: %.2f seconds", latency)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                section("Dictation timing") {
+                    Toggle("Transcribe during speech and show live text", isOn: $state.streamDuringSpeech)
+                    if state.streamDuringSpeech && cloudEnabled {
+                        Toggle("Try an OpenRouter edit during a pause", isOn: $state.earlyCloudCleanup)
+                        Text("Can send unfinished speech before release, even if you cancel. A changed transcript can cost one extra request.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    TimingView(history: state.timingHistory)
                 }
                 DisclosureGroup("Troubleshooting") {
                     VStack(alignment: .leading, spacing: 10) {

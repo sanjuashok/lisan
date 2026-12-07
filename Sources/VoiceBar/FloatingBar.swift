@@ -6,6 +6,20 @@ import VoiceBarCore
 final class IndicatorPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    @MainActor
+    static func overlay() -> IndicatorPanel {
+        let panel = IndicatorPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.ignoresMouseEvents = true
+        return panel
+    }
 }
 
 /// The overlay belongs to an inactive accessory app while another editor has
@@ -16,20 +30,15 @@ final class BarHostingView: NSHostingView<VoiceBarView> {
 
 @MainActor
 final class FloatingBar {
-    private let panel: IndicatorPanel
+    private let panel = IndicatorPanel.overlay()
+    private let transcriptPanel = IndicatorPanel.overlay()
+    private let transcriptHost = NSHostingView(rootView: LiveTranscriptView(text: ""))
     private var screen: NSScreen?
     var onSaveAsNote: (() -> Void)?
     private var subscriptions = Set<AnyCancellable>()
     init(state: AppState) {
-        panel = IndicatorPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.ignoresMouseEvents = true
+        transcriptHost.sizingOptions = []
+        transcriptPanel.contentView = transcriptHost
         panel.contentView = BarHostingView(rootView: VoiceBarView(state: state, onSaveAsNote: { [weak self] in
             self?.onSaveAsNote?()
         }))
@@ -42,6 +51,21 @@ final class FloatingBar {
             // it without making the panel key or activating Lisan.
             self?.panel.orderFrontRegardless()
         }.store(in: &subscriptions)
+        state.$liveTranscript.combineLatest(state.$phase, state.$enabled)
+            .map { text, phase, enabled in
+                guard enabled, phase == .listening else { return "" }
+                return String(text.suffix(512)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .removeDuplicates()
+            .sink { [weak self] text in
+                guard let self else { return }
+                self.transcriptHost.rootView = LiveTranscriptView(text: text)
+                if text.isEmpty {
+                    self.transcriptPanel.orderOut(nil)
+                } else if !self.transcriptPanel.isVisible {
+                    self.transcriptPanel.orderFrontRegardless()
+                }
+            }.store(in: &subscriptions)
         position(on: NSScreen.main)
     }
 
@@ -53,9 +77,48 @@ final class FloatingBar {
                            y: screen.visibleFrame.minY + BarGeometry.dockGap - 8,
                            width: 308, height: 50)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
+        let width = min(344, screen.visibleFrame.width)
+        let transcriptFrame = NSRect(x: frame.midX - width / 2, y: frame.maxY, width: width, height: 88)
+        if transcriptPanel.frame != transcriptFrame { transcriptPanel.setFrame(transcriptFrame, display: true) }
     }
     func setVisible(_ visible: Bool) {
-        if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if visible {
+            panel.orderFrontRegardless()
+        } else {
+            transcriptPanel.orderOut(nil)
+            panel.orderOut(nil)
+        }
+    }
+}
+
+private struct LiveTranscriptView: View {
+    let text: String
+    private var colors = MaterialPalette()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let label = Text(verbatim: text)
+            .font(.system(size: 14, weight: .medium))
+            .lineSpacing(2)
+            .foregroundStyle(colors.text)
+        // Size to at most three lines, then anchor the full text to the bottom so
+        // the latest words remain visible even when an earlier hypothesis changes.
+        label.lineLimit(3)
+            .hidden()
+            .overlay(alignment: .bottomLeading) {
+                label.fixedSize(horizontal: false, vertical: true)
+            }
+            .clipped()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(colors.surface.opacity(reduceTransparency ? 1 : 0.60), in: shape)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay { shape.strokeBorder(colors.outline.opacity(0.35), lineWidth: 0.75) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Live transcription")
+            .accessibilityValue(text)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 }
 
@@ -123,7 +186,7 @@ struct VoiceBarView: View {
         if state.savingAsNote && state.phase != .failure && state.phase != .microphoneInterrupted { return "note.text" }
         switch state.phase {
         case .idle, .connecting, .listening: return "mic.fill"
-        case .processing: return "ellipsis"
+        case .processing: return state.editorConfirmed ? "checkmark" : "ellipsis"
         case .complete: return "checkmark"
         case .failure, .microphoneInterrupted: return "exclamationmark.circle"
         }
@@ -135,7 +198,9 @@ struct VoiceBarView: View {
         case .connecting: return "Connecting microphone…"
         case .listening: return "Listening…"
         case .microphoneInterrupted: return "Mic unavailable · release"
-        case .processing: return state.savingAsNote ? "Saving as note" : "Processing…"
+        case .processing:
+            if state.editorConfirmed { return "Inserted" }
+            return state.savingAsNote ? "Saving as note" : "Processing…"
         case .complete: return state.completionLabel
         case .failure: return state.failureLabel
         }
