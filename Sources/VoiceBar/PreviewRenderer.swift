@@ -111,6 +111,10 @@ private struct DestinationPreview: View {
     @ObservedObject var store: NoteStore
     private var colors = MaterialPalette()
 
+    init(store: NoteStore) {
+        self.store = store
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Settings").font(.system(size: 34, weight: .medium)).tracking(-0.6)

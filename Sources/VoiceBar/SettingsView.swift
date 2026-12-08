@@ -36,6 +36,11 @@ struct SettingsView: View {
     @State private var loginEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
+    init(state: AppState, controller: DictationController) {
+        self.state = state
+        self.controller = controller
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {

@@ -7,6 +7,11 @@ struct LisanWindowView: View {
     let controller: DictationController
     private var colors = MaterialPalette()
 
+    init(state: AppState, controller: DictationController) {
+        self.state = state
+        self.controller = controller
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             LisanSidebar(selection: $state.selectedTab)
@@ -29,6 +34,10 @@ struct LisanWindowView: View {
 struct LisanSidebar: View {
     @Binding var selection: AppTab
     private var colors = MaterialPalette()
+
+    init(selection: Binding<AppTab>) {
+        _selection = selection
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -74,6 +83,11 @@ struct NotesView: View {
     let shortcut: WakeShortcut
     @State private var noteToDelete: VoiceNote?
     private var colors = MaterialPalette()
+
+    init(store: NoteStore, shortcut: WakeShortcut) {
+        self.store = store
+        self.shortcut = shortcut
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -162,9 +176,14 @@ struct NotesView: View {
 
 struct NoteCard: View {
     let note: VoiceNote
-    var onDelete: (() -> Void)? = nil
+    var onDelete: (() -> Void)?
     @State private var copied = false
     private var colors = MaterialPalette()
+
+    init(note: VoiceNote, onDelete: (() -> Void)? = nil) {
+        self.note = note
+        self.onDelete = onDelete
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -207,6 +226,10 @@ struct NoteCard: View {
 struct NoteDestinationSettings: View {
     @ObservedObject var store: NoteStore
     private var colors = MaterialPalette()
+
+    init(store: NoteStore) {
+        self.store = store
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

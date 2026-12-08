@@ -96,6 +96,10 @@ private struct LiveTranscriptView: View {
     private var colors = MaterialPalette()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    init(text: String) {
+        self.text = text
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         let label = Text(verbatim: text)
@@ -124,9 +128,14 @@ private struct LiveTranscriptView: View {
 
 struct VoiceBarView: View {
     @ObservedObject var state: AppState
-    var onSaveAsNote: () -> Void = {}
+    var onSaveAsNote: () -> Void
     private var colors = MaterialPalette()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(state: AppState, onSaveAsNote: @escaping () -> Void = {}) {
+        self.state = state
+        self.onSaveAsNote = onSaveAsNote
+    }
 
     var body: some View {
         ZStack {

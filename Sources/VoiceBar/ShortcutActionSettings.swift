@@ -15,6 +15,11 @@ struct ShortcutActionSettings: View {
     @State private var errorMessage: String?
     private var colors = MaterialPalette()
 
+    init(store: ShortcutActionStore, shortcuts: [WakeShortcut]) {
+        self.store = store
+        self.shortcuts = shortcuts
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Hold either dictation shortcut and press an action key to launch an app or run a shortcut from Apple Shortcuts. This discards the current dictation.")
