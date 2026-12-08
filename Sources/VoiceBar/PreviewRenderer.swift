@@ -26,9 +26,9 @@ enum PreviewRenderer {
 
         let fixtureDate = ISO8601DateFormatter().date(from: "2026-11-24T16:42:00Z")!
         let fixtures = [
-            VoiceNote(text: "The best ideas tend to arrive when I’m doing something else. Make it effortless to catch them, then get back to the moment.", capturedAt: fixtureDate, timeZone: TimeZone(identifier: "America/New_York")!, exported: true),
-            VoiceNote(text: "A small thought for the next version: the interface should feel like a quiet place to land. Warm light, a little space, and only what you need.", capturedAt: fixtureDate.addingTimeInterval(-3600), timeZone: TimeZone(identifier: "America/New_York")!, exported: true),
-            VoiceNote(text: "Take the long way home today.", capturedAt: fixtureDate.addingTimeInterval(-86400), timeZone: TimeZone(identifier: "America/New_York")!, exported: true)
+            VoiceNote(text: "The best ideas tend to arrive when I’m doing something else. Make it effortless to catch them, then get back to the moment.", capturedAt: fixtureDate, timeZone: TimeZone(identifier: "America/New_York")!),
+            VoiceNote(text: "A small thought for the next version: the interface should feel like a quiet place to land. Warm light, a little space, and only what you need.", capturedAt: fixtureDate.addingTimeInterval(-3600), timeZone: TimeZone(identifier: "America/New_York")!),
+            VoiceNote(text: "Take the long way home today.", capturedAt: fixtureDate.addingTimeInterval(-86400), timeZone: TimeZone(identifier: "America/New_York")!)
         ]
         for dark in [false, true] {
             for empty in [false, true] {
@@ -48,7 +48,7 @@ enum PreviewRenderer {
         try render(VoiceBarView(state: noteState).frame(width: 360, height: 90)
             .background(Color(red: 0.92, green: 0.94, blue: 0.91)), name: "saving-note", to: directory)
 
-        try render(DestinationPreview(store: NoteStore(previewNotes: [])), name: "notes-settings", to: directory)
+        try render(NoteSettingsPreview(store: NoteStore(previewNotes: [])), name: "notes-settings", to: directory)
 
         let brandPreview = VStack(alignment: .leading, spacing: 24) {
             MaterialBrandMark(size: 64)
@@ -107,14 +107,18 @@ enum PreviewRenderer {
     }
 }
 
-private struct DestinationPreview: View {
+private struct NoteSettingsPreview: View {
     @ObservedObject var store: NoteStore
     private var colors = MaterialPalette()
+
+    init(store: NoteStore) {
+        self.store = store
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Settings").font(.system(size: 34, weight: .medium)).tracking(-0.6)
-            MaterialSettingsCard(title: "Your notes") { NoteDestinationSettings(store: store) }
+            MaterialSettingsCard(title: "Your notes") { NoteSettings(store: store) }
         }
         .padding(32).frame(width: 600)
         .background(colors.surface)

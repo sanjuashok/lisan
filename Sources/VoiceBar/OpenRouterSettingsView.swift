@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OpenRouterSettingsView: View {
     @Binding var smartCleanup: Bool
+    @Binding var earlyCloudCleanup: Bool
     @AppStorage(OpenRouterPreferences.enabledKey) private var enabled = false
     @AppStorage(OpenRouterPreferences.instructionsKey) private var instructions = OpenRouterPreferences.defaultInstructions
     @State private var pendingKey = ""
@@ -45,6 +46,11 @@ struct OpenRouterSettingsView: View {
                 .lineLimit(2...7)
                 .focused($field, equals: .instructions)
                 .modifier(MaterialField(focused: field == .instructions))
+            if enabled {
+                Toggle("Try an OpenRouter edit during a pause", isOn: $earlyCloudCleanup)
+                Text("Can send unfinished speech before release, even if you cancel. A changed transcript can cost one extra request.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .task {
             do { hasKey = try await OpenRouterKeychain.shared.hasKey() }

@@ -42,28 +42,27 @@ final class AudioCaptureTests: XCTestCase {
     }
 
     @MainActor
-    func testChangedCursorRoutesDictationToNotesAndMarkdown() async throws {
+    func testChangedCursorRoutesDictationToNotesDatabase() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let archive = directory.appendingPathComponent("archive/notes.json")
-        let markdown = directory.appendingPathComponent("Documents/Notes/Quick Notes.md")
-        let store = NoteStore(archiveURL: archive, destinationURL: markdown)
+        let database = directory.appendingPathComponent("archive/notes.sqlite")
+        let store = NoteStore(databaseURL: database)
         let note = VoiceNote(text: "A local regression check.")
         let delivery = try await store.deliver(note, insert: { throw TextInsertion.TargetError.focusChanged })
-        guard case .saved(let saved) = delivery else { return XCTFail("A stale cursor must route to Notes") }
-        XCTAssertNil(saved.exportError)
+        guard case .saved = delivery else { return XCTFail("A stale cursor must route to Notes") }
         XCTAssertEqual(store.notes.map(\.id), [note.id])
-        let reopened = try await NotesRepository(archiveURL: archive).load()
+        let reopened = try await NotesRepository(databaseURL: database).load()
         XCTAssertEqual(reopened.map(\.text), [note.text])
-        XCTAssertTrue(try String(contentsOf: markdown, encoding: .utf8).contains(note.text))
+        let files = try FileManager.default.contentsOfDirectory(atPath: database.deletingLastPathComponent().path)
+        XCTAssertEqual(files, ["notes.sqlite"])
     }
 
     @MainActor
     func testSelectablePageAndUnchangedPasteEachSaveExactlyOneNote() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let markdown = directory.appendingPathComponent("Notes.md")
-        let store = NoteStore(archiveURL: directory.appendingPathComponent("notes.json"), destinationURL: markdown)
+        let database = directory.appendingPathComponent("notes.sqlite")
+        let store = NoteStore(databaseURL: database)
         for role in ["AXGroup", "AXWebArea", "AXScrollArea", "AXWindow"] {
             XCTAssertFalse(TextInputFocus.isEditable(role: role, canReplaceSelectedText: false,
                                                      editable: nil, canSetValue: false))
@@ -77,11 +76,10 @@ final class AudioCaptureTests: XCTestCase {
                 pasteAttempts += 1
                 throw TextInsertion.TargetError.pasteLeftTargetUnchanged
             })
-            guard case .saved(let saved) = delivery else { return XCTFail("Missing note") }
-            XCTAssertNil(saved.exportError)
+            guard case .saved = delivery else { return XCTFail("Missing note") }
             XCTAssertEqual(store.notes.filter { $0.id == note.id }.count, 1)
-            let exported = try String(contentsOf: markdown, encoding: .utf8)
-            XCTAssertEqual(exported.components(separatedBy: note.text).count, 2)
+            let persisted = try await NotesRepository(databaseURL: database).load()
+            XCTAssertEqual(persisted.filter { $0 == note }.count, 1)
             XCTAssertEqual(pasteAttempts, index)
         }
     }

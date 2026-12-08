@@ -25,9 +25,13 @@ struct MaterialPalette: DynamicProperty {
 }
 
 struct MaterialButtonStyle: ButtonStyle {
-    var filled = false
+    var filled: Bool
     @Environment(\.isEnabled) private var isEnabled
     private var colors = MaterialPalette()
+
+    init(filled: Bool = false) {
+        self.filled = filled
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -99,6 +103,10 @@ struct MaterialBrandMark: View {
     var size: CGFloat
     private var colors = MaterialPalette()
 
+    init(size: CGFloat) {
+        self.size = size
+    }
+
     var body: some View {
         Image(nsImage: BrandIcon.menuBarImage())
             .resizable()
@@ -114,6 +122,10 @@ struct MaterialBrandMark: View {
 struct MaterialField: ViewModifier {
     var focused: Bool
     private var colors = MaterialPalette()
+
+    init(focused: Bool) {
+        self.focused = focused
+    }
 
     func body(content: Content) -> some View {
         content
@@ -131,8 +143,13 @@ struct MaterialField: ViewModifier {
 
 struct MaterialSettingsCard<Content: View>: View {
     var title: String?
-    @ViewBuilder var content: Content
+    var content: Content
     private var colors = MaterialPalette()
+
+    init(title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

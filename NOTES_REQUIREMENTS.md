@@ -1,7 +1,7 @@
 # Notes — product requirements
 
 Status: Implementation authorized and added on Nov 24, 2026. See DEVELOPMENT.md for validation and remaining device checks.
-Updated: Nov 24, 2026.
+Updated December 8, 2026.
 
 ## Capture and routing
 
@@ -20,18 +20,16 @@ Updated: Nov 24, 2026.
 - The choice applies to that dictation only. It must not insert a duplicate into the text field.
 - Keep the existing recording and release behavior; clicking the button must not interrupt capture or lose the transcript.
 
-## File destination and settings
+## Storage and export
 
-- Append all notes to one Markdown file. Do not create a separate file for each note.
-- Default destination: `~/Documents/Notes/Quick Notes.md`.
-- If no custom file is selected, use the default destination. Create the default folder and file when needed.
-- In **Settings**, let the user choose the destination file and its folder, see the active path, and restore the default destination.
-- Append new notes without replacing existing file content.
-- Notes must also remain accessible in Lisan's Notes tab across app launches.
+- Save notes to a local SQLite database that survives app restarts and updates.
+- Migrate the previous Lisan archive on first launch, preserving IDs, text, capture times, and time zones.
+- Offer **Export All…** in Notes and Settings. Save a chronological Markdown copy at the location the user chooses.
+- Offer **Delete All…** with confirmation. Individual and bulk deletion apply to the saved notes in Lisan.
 
 ## Timestamps
 
-- Give every note a capture timestamp, shown on its card and included with its appended Markdown entry.
+- Give every note a capture timestamp, shown on its card and included with its exported Markdown entry.
 - Use the Mac's local time zone at capture time, including the date, time, and time zone abbreviation.
 - Use uppercase abbreviated month names. Example: **NOV 24, 2026 · 11:42 AM · EST**.
 - Do not show a numeric UTC offset.
@@ -51,18 +49,18 @@ The transcribed note text goes here.
 - Show each note as its own minimal card with the note text, a quiet timestamp, and a copy action.
 - Use beautiful, consistent typography aligned with the rest of Lisan, generous spacing, and restrained decoration.
 - Copy copies the note text.
-- Do not provide editing or deletion in this version.
+- Confirm before deleting a note.
 
 ## Acceptance criteria
 
 1. Dictating with no focused text field creates a note and shows **Saving as note** with the note icon.
 2. Dictating into a focused field retains normal insertion behavior.
 3. Selecting **Save as note** during dictation saves a note even when a field is focused, without inserting into that field.
-4. With no custom destination, notes append to `~/Documents/Notes/Quick Notes.md`.
-5. Selecting a custom Markdown destination in Settings routes subsequent notes to that file.
+4. Dictating a note writes it to the local database.
+5. Export All writes every saved note to one Markdown file, oldest first.
 6. Each note includes a local capture date, time, and time zone abbreviation, with an uppercase abbreviated month and no UTC offset.
 7. Each saved note appears as an individual card in Notes and remains available after restarting Lisan.
-8. Cards support copying only; editing and deletion are absent.
+8. Cards support copying and individual deletion. Confirming Delete All clears the collection across launches.
 9. Audio recordings are not retained.
 
 ## Scope boundary

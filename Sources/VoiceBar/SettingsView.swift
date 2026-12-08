@@ -30,11 +30,15 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @ObservedObject var state: AppState
-    @AppStorage(OpenRouterPreferences.enabledKey) private var cloudEnabled = false
     let controller: DictationController
     private var colors = MaterialPalette()
     @State private var loginEnabled = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+
+    init(state: AppState, controller: DictationController) {
+        self.state = state
+        self.controller = controller
+    }
 
     var body: some View {
         ScrollView {
@@ -42,10 +46,6 @@ struct SettingsView: View {
                 Text("Settings").font(.system(size: 34, weight: .medium)).tracking(-0.6)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 4)
-
-                section("Your notes") {
-                    NoteDestinationSettings(store: state.notes)
-                }
 
                 if !state.microphoneGranted || !state.accessibilityGranted || state.needsInputMonitoring {
                     section("Permissions") {
@@ -69,8 +69,35 @@ struct SettingsView: View {
                         if !state.accessibilityGranted || state.needsInputMonitoring {
                             Text("Listed as VoiceBar, or already enabled? Remove the old VoiceBar or lisan entry and add this installed copy of lisan, then restart. The renamed app needs its own permissions.")
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
-                            Button("Show App in Finder") { controller.revealInstalledApp() }
+                            HStack {
+                                Button("Show App in Finder") { controller.revealInstalledApp() }
+                                Button("Restart lisan") { controller.restartForPermissions() }
+                                    .disabled(state.restarting)
+                            }
                         }
+                        if !state.permissionFeedback.isEmpty {
+                            Text(state.permissionFeedback).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                section("Hold to dictate") {
+                    WakeShortcutsView(shortcuts: $state.shortcuts, onRecordingChanged: controller.setShortcutRecording)
+                    if state.enabled && !state.canSuppressGlobalKeys && state.shortcuts.contains(where: { $0.keyCode != nil }) {
+                        Text("For shortcuts with a regular key, allow Accessibility and Input Monitoring in System Settings, then restart lisan.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if state.shortcuts.contains(.function) {
+                        Text("For Fn / Globe, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard. Escape cancels a recording.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                section("Shortcut actions") {
+                    ShortcutActionSettings(store: state.shortcutActions, shortcuts: state.shortcuts)
+                    if state.enabled && !state.shortcutActions.actions.isEmpty && (state.needsInputMonitoring || !state.canSuppressGlobalKeys) {
+                        Text("For app shortcuts, enable the required keyboard permissions and restart lisan.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -95,32 +122,16 @@ struct SettingsView: View {
                         }
                     }
                     if state.preparing { ProgressView(value: state.modelProgress).tint(colors.primary) }
+                    if let error = state.modelSetupError {
+                        Text(error).font(.caption).foregroundStyle(colors.error)
+                    }
                 }
 
                 section("Post-processing") {
-                    OpenRouterSettingsView(smartCleanup: $state.smartCleanup)
+                    OpenRouterSettingsView(smartCleanup: $state.smartCleanup,
+                                           earlyCloudCleanup: $state.earlyCloudCleanup)
                     if let notice = state.lastCleanupNotice {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-
-                section("Hold to dictate") {
-                    WakeShortcutsView(shortcuts: $state.shortcuts, onRecordingChanged: controller.setShortcutRecording)
-                    if state.enabled && !state.canSuppressGlobalKeys && state.shortcuts.contains(where: { $0.keyCode != nil }) {
-                        Text("For shortcuts with a regular key, check the keyboard permissions in Troubleshooting.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if state.shortcuts.contains(.function) {
-                        Text("For Fn / Globe, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard. Escape cancels a recording.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                section("Shortcut actions") {
-                    ShortcutActionSettings(store: state.shortcutActions, shortcuts: state.shortcuts)
-                    if state.enabled && !state.shortcutActions.actions.isEmpty && (state.needsInputMonitoring || !state.canSuppressGlobalKeys) {
-                        Text("For app shortcuts, enable the required keyboard permissions and restart lisan.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -145,41 +156,9 @@ struct SettingsView: View {
                     Text("Audio stays on this Mac. Enabling OpenRouter sends the transcript and editing instructions for post-processing.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                section("Dictation timing") {
-                    Toggle("Transcribe during speech and show live text", isOn: $state.streamDuringSpeech)
-                    if state.streamDuringSpeech && cloudEnabled {
-                        Toggle("Try an OpenRouter edit during a pause", isOn: $state.earlyCloudCleanup)
-                        Text("Can send unfinished speech before release, even if you cancel. A changed transcript can cost one extra request.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    TimingView(history: state.timingHistory)
-                }
-                DisclosureGroup("Troubleshooting") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(state.status).textSelection(.enabled)
-                        if !state.lastActionEvent.isEmpty { Text(state.lastActionEvent).foregroundStyle(.secondary) }
-                        Text(state.lastShortcutEvent).foregroundStyle(.secondary)
-                        Text("Microphone: \(state.microphoneGranted ? "allowed" : "missing") · Accessibility: \(state.accessibilityGranted ? "allowed" : "missing") · Input Monitoring: \(state.inputMonitoringGranted ? "allowed" : "missing")")
-                            .foregroundStyle(.secondary)
-                        Text(state.shortcutAvailable ? "Shortcut listener registered. A detected press above confirms delivery." : "Global shortcut listener is unavailable.")
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Button("Test shortcut") { controller.startShortcutTest() }
-                            Button("Check permissions") { controller.refreshPermissions(showFeedback: true) }
-                            Button("Restart lisan") { controller.restartForPermissions() }
-                                .disabled(state.restarting)
-                        }
-                        if !state.permissionFeedback.isEmpty {
-                            Text(state.permissionFeedback).foregroundStyle(.secondary)
-                        }
-                        if !state.recentModifierEvents.isEmpty {
-                            Text("Recent modifier events · no typed text is recorded").fontWeight(.medium)
-                            ForEach(Array(state.recentModifierEvents.enumerated()), id: \.offset) { _, event in
-                                Text(event).foregroundStyle(.secondary).textSelection(.enabled)
-                            }
-                        }
-                    }
-                    .font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+
+                section("Your notes") {
+                    NoteSettings(store: state.notes)
                 }
                 #if VOICEBAR_PREVIEW
                 Text("UI PREVIEW · Speech recognition is not included in this build.")

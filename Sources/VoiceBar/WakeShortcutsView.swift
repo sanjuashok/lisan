@@ -10,6 +10,11 @@ struct WakeShortcutsView: View {
 
     private struct Slot: Identifiable { let id: Int }
 
+    init(shortcuts: Binding<[WakeShortcut]>, onRecordingChanged: @escaping (Bool) -> Void) {
+        _shortcuts = shortcuts
+        self.onRecordingChanged = onRecordingChanged
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(shortcuts.enumerated()), id: \.element) { index, shortcut in
@@ -63,6 +68,13 @@ private struct RecordingSheet: View {
     @State private var preview = ""
     @State private var error = ""
     private var colors = MaterialPalette()
+
+    init(existing: [WakeShortcut], index: Int, cancel: @escaping () -> Void, save: @escaping (WakeShortcut) -> Void) {
+        self.existing = existing
+        self.index = index
+        self.cancel = cancel
+        self.save = save
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

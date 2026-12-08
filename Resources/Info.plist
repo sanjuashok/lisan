@@ -8,11 +8,11 @@
     <key>CFBundleIconFile</key><string>lisan</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>lisan uses your microphone only while you hold the dictation shortcut. Audio is transcribed on your Mac and never uploaded.</string>
-    <key>NSDocumentsFolderUsageDescription</key><string>lisan appends your voice notes to the Markdown file you choose in Documents/Notes.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>lisan saves exported notes to the location you choose.</string>
     <key>NSHumanReadableCopyright</key><string>lisan</string>
 </dict></plist>

@@ -7,6 +7,11 @@ struct LisanWindowView: View {
     let controller: DictationController
     private var colors = MaterialPalette()
 
+    init(state: AppState, controller: DictationController) {
+        self.state = state
+        self.controller = controller
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             LisanSidebar(selection: $state.selectedTab)
@@ -29,6 +34,10 @@ struct LisanWindowView: View {
 struct LisanSidebar: View {
     @Binding var selection: AppTab
     private var colors = MaterialPalette()
+
+    init(selection: Binding<AppTab>) {
+        _selection = selection
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -75,6 +84,11 @@ struct NotesView: View {
     @State private var noteToDelete: VoiceNote?
     private var colors = MaterialPalette()
 
+    init(store: NoteStore, shortcut: WakeShortcut) {
+        self.store = store
+        self.shortcut = shortcut
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
@@ -85,6 +99,7 @@ struct NotesView: View {
                     Text("\(store.notes.count) \(store.notes.count == 1 ? "note" : "notes")")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(colors.secondary)
                 }
+                NoteActions(store: store)
             }
             .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 24)
 
@@ -139,7 +154,7 @@ struct NotesView: View {
                 Task { await store.delete(note) }
             }
         } message: { _ in
-            Text("This removes the note from Lisan. Any copy in your Markdown file is kept.")
+            Text("This permanently deletes this note from Lisan.")
         }
     }
 
@@ -162,9 +177,14 @@ struct NotesView: View {
 
 struct NoteCard: View {
     let note: VoiceNote
-    var onDelete: (() -> Void)? = nil
+    var onDelete: (() -> Void)?
     @State private var copied = false
     private var colors = MaterialPalette()
+
+    init(note: VoiceNote, onDelete: (() -> Void)? = nil) {
+        self.note = note
+        self.onDelete = onDelete
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -204,51 +224,40 @@ struct NoteCard: View {
     }
 }
 
-struct NoteDestinationSettings: View {
+struct NoteActions: View {
     @ObservedObject var store: NoteStore
-    private var colors = MaterialPalette()
+    @State private var confirmDeleteAll = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "doc.text").font(.system(size: 20)).foregroundStyle(colors.primary)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(store.destination.lastPathComponent).fontWeight(.medium)
-                    Text((store.destinationPath as NSString).abbreviatingWithTildeInPath)
-                        .font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        HStack(spacing: 8) {
+            Button {
+                Task { await store.exportAll() }
+            } label: {
+                Label("Export All…", systemImage: "square.and.arrow.up")
             }
-            Text("Each note is appended with its local date, time, and time zone. A copy stays in Notes, even if you change files.")
-                .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Menu {
-                    Button("Use an existing Markdown file…") { store.chooseExistingFile() }
-                    Button("Create a new Markdown file…") { store.chooseNewFile() }
-                } label: {
-                    Text("Choose file…").font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(colors.primary)
-                }
-                .menuStyle(.borderlessButton)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .background(colors.surface, in: Capsule())
-                .overlay { Capsule().strokeBorder(colors.outline).allowsHitTesting(false) }
-                .fixedSize()
-                if !store.usesDefaultDestination {
-                    Button("Use default") { store.restoreDefault() }
-                }
-            }
-            if let error = store.error {
-                Text(error).font(.system(size: 12)).foregroundStyle(colors.error)
-            }
-            if store.pendingCount > 0 {
-                Divider()
-                Text("\(store.pendingCount) saved \(store.pendingCount == 1 ? "note is" : "notes are") waiting to be appended. Retry uses each note’s original file.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                Button(store.isRetrying ? "Retrying…" : "Retry file writes") { store.retryExports() }
-                    .disabled(store.isRetrying)
-            }
+            Button("Delete All…", role: .destructive) { confirmDeleteAll = true }
+        }
+        .buttonStyle(MaterialButtonStyle())
+        .disabled(store.isLoading || store.notes.isEmpty || store.isExporting)
+        .alert("Delete all saved notes?", isPresented: $confirmDeleteAll) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete All", role: .destructive) { Task { await store.deleteAll() } }
+        } message: {
+            Text("This permanently deletes every saved note from Lisan. You can export a copy before deleting.")
+        }
+    }
+}
+
+struct NoteSettings: View {
+    @ObservedObject var store: NoteStore
+
+    var body: some View {
+        Text("Notes are stored on this Mac. Export a Markdown copy whenever you need one.")
+            .font(.system(size: 12)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        NoteActions(store: store)
+        if let error = store.error {
+            Text(error).font(.system(size: 12)).foregroundStyle(MaterialPalette().error)
         }
     }
 }

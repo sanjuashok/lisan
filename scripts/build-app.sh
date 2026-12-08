@@ -38,30 +38,19 @@ cp Resources/Info.plist "$app/Contents/Info.plist"
 # Distinguish local builds that share the same marketing version in dictation timing.
 binary_hash="$(shasum -a 256 "$app/Contents/MacOS/lisan" | cut -c1-12)"
 /usr/libexec/PlistBuddy -c "Add :LisanBuildID string $binary_hash" "$app/Contents/Info.plist"
-# Finder and the Dock use the ICNS. The app draws its own menu and Settings mark.
-icon_source="$(pwd)/Sources/VoiceBar/Brand/lisan-icon.png"
-# ICNS supports PNG representations at each standard and Retina size.
-# Resize each distinct pixel size once, including sizes shared by two slots.
-xcrun python3 - "$icon_source" "$stage" "$app/Contents/Resources/lisan.icns" <<'PYICON'
-from pathlib import Path
-import struct
-import subprocess
-import sys
-
-source, stage, destination = map(Path, sys.argv[1:])
-slots = [(16, b"icp4", b"ic11"), (32, b"icp5", b"ic12"), (128, b"ic07", b"ic13"),
-         (256, b"ic08", b"ic14"), (512, b"ic09", b"ic10")]
-chunks = bytearray()
-for size, standard, retina in slots:
-    for pixels, tag in ((size, standard), (size * 2, retina)):
-        png = stage / f"{pixels}.png"
-        if not png.exists():
-            subprocess.run(["sips", "-z", str(pixels), str(pixels), source, "--out", png],
-                           check=True, stdout=subprocess.DEVNULL)
-        data = png.read_bytes()
-        chunks.extend(struct.pack(">4sI", tag, 8 + len(data)) + data)
-destination.write_bytes(struct.pack(">4sI", b"icns", 8 + len(chunks)) + chunks)
-PYICON
+# System Settings reads the small icon representations through macOS Icon Services.
+icon_source="Sources/VoiceBar/Brand/lisan-icon.png"
+iconset="$stage/lisan.iconset"
+icon="$app/Contents/Resources/lisan.icns"
+mkdir "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$icon_source" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    retina=$((2 * size))
+    sips -z "$retina" "$retina" "$icon_source" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$icon"
+iconutil -c iconset "$icon" -o "$stage/decoded.iconset"
+swift scripts/check-icon.swift "$iconset" "$stage/decoded.iconset"
 if [[ "${VOICEBAR_PREVIEW:-0}" == "1" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.lisan.preview" "$app/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleName lisan preview" "$app/Contents/Info.plist"

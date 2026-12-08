@@ -34,7 +34,6 @@ final class ShortcutMonitor {
     var onAction: ((UInt16) -> Void)?
     var onHold: ((Bool, Scope) -> Void)?
     var onCancel: (() -> Void)?
-    var onModifierEvent: ((Int64, Bool, Scope) -> Void)?
 
     private lazy var input = makeInput()
     private let logger = Logger(subsystem: "app.lisan.mac", category: "Shortcuts")
@@ -110,7 +109,6 @@ final class ShortcutMonitor {
         ShortcutInput(shortcuts: shortcuts, actionKeys: actionKeys, recording: isRecordingShortcut) { [weak self] event in
             guard let self else { return }
             switch event {
-            case let .modifier(key, fn, scope): self.onModifierEvent?(Int64(key), fn, scope)
             case let .hold(down, chord, scope, time):
                 self.deliveredEventTime = time
                 self.deliveredShortcut = chord
@@ -199,7 +197,6 @@ private func handleShortcutTap(_ proxy: CGEventTapProxy, _ type: CGEventType, _ 
 // Only key matching and queueing run under the lock. App code runs on main.
 final class ShortcutInput: @unchecked Sendable {
     enum Output {
-        case modifier(UInt16, Bool, ShortcutMonitor.Scope)
         case hold(Bool, WakeShortcut?, ShortcutMonitor.Scope, Double)
         case action(UInt16)
         case cancel
@@ -299,9 +296,6 @@ final class ShortcutInput: @unchecked Sendable {
         if event == .keyUp { swallowedKeys.remove(key) }
         if event == .keyDown && !isRepeat { swallowedKeys.remove(key) } // Recover from a lost key-up.
         guard !isRecordingShortcut else { return false }
-        if event == .flagsChanged {
-            enqueue(.modifier(key, modifiers.contains(.function), scope))
-        }
         if event == .keyDown && key == 53 {
             invalidatePendingEvents()
             enqueue(.cancel)

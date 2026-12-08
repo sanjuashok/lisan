@@ -6,7 +6,7 @@ Hold Fn / Globe, speak, and release to insert cleaned-up text into the Mac app y
 
 - **Offline dictation.** Speech recognition runs on your Mac with Parakeet after a one-time model download.
 - **Live transcription.** See your words as you speak. lisan inserts the finished text when you release the shortcut.
-- **Quick notes.** Dictate without a text field focused to save a note. Copy or delete notes in lisan, and choose the Markdown file where new notes are appended.
+- **Quick notes.** Dictate without a text field focused to save a note. Notes stay on your Mac. Copy or delete individual notes, export them all to Markdown, or clear the collection.
 - **Custom text cleanup.** Use basic on-device cleanup for punctuation and filler words, or bring your own OpenRouter key and write instructions for how to edit your dictation.
 - **Global shortcuts.** Set up to two hold-to-dictate shortcuts. Add action keys to open apps or run Apple Shortcuts from anywhere.
 
@@ -77,7 +77,7 @@ This is an early development build and has not been notarized, meaning Apple has
 
 ### Allow the permissions
 
-Open **lisan menu → Settings…**, then enable the requested access:
+Open **lisan menu → Settings…**. If access is missing, the **Permissions** section appears at the top:
 
 | Permission | Why lisan needs it |
 | --- | --- |
@@ -110,27 +110,21 @@ Under **Settings → Shortcut actions**, assign an additional key to an app or a
 3. Speak naturally. As Lisan recognizes words, a translucent preview appears above the voice bar. Release the key to dismiss the preview and finish dictation.
 4. Keep the cursor in place while lisan processes your speech. The text appears and the bar shrinks again.
 
-The preview is provisional. After release, lisan finalizes recognition and applies your post-processing settings before inserting the text. Very short recordings and sessions that can’t finish streaming can use full-recording recognition. To use full-recording recognition for every hold, turn off **Transcribe during speech and show live text** under **Settings → Dictation timing**.
+The preview is provisional. After release, lisan finalizes recognition and applies your post-processing settings before inserting the text. Very short recordings and sessions that can’t finish streaming can use full-recording recognition.
 
 Press **Escape** to cancel. Recordings stop automatically after two minutes. Opening lisan Settings also cancels a recording or unfinished dictation.
 
 Use **Launch at login** in lisan Settings if you want the app to start when you sign into your Mac. In the menu bar menu, **lisan Enabled** turns dictation on or off; **Quit lisan** closes the app.
 
-## Check dictation latency
-
-Open **Settings → Dictation timing → Timing details** after a dictation to see time spent in recognition, cleanup, and text insertion. When lisan can read the updated editor text, it reports a time to editor update. Otherwise, it can report time to paste dispatch or time to save a note, depending on the outcome. Speech-end timing is estimated from microphone input.
-
-lisan keeps timing and outcome data for the last 500 attempts on your Mac. When enough comparable results are available in both modes, the panel compares median and 95th-percentile latency for streaming and full-recording recognition.
-
 ## Capture a note
 
 Hold your dictation shortcut when no editable text field is focused. lisan transcribes your speech, shows **Saving as note** with a note icon, and saves the text. If a field is focused, click **Note** in the floating bar while holding the shortcut to save that dictation as a note instead of typing it. Release the shortcut as usual. If focus changes before insertion or lisan can verify that a paste left the field unchanged, it saves the transcript as a note. Escape cancels before saving starts.
 
-Open **lisan menu → Notes** to see your notes, newest first. Each card has a capture timestamp, a copy button, and a delete button. Confirm **Delete** to remove the note from lisan’s archive. To remove a previously exported copy, edit the Markdown file. Lisan saves the text and discards the audio.
+Open **lisan menu → Notes** to see your notes, newest first. Each card lets you copy the text or delete the note. The timestamp shows the local time and time zone when you dictated it, for example **NOV 24, 2026 · 11:42 AM · EST**.
 
-Notes are also appended to `~/Documents/Notes/Quick Notes.md`. The folder and file are created when the first note is saved. In **Settings → Your Notes**, choose an existing Markdown file or a new file and folder. **Use default** restores the default path. Changing the destination applies to future notes.
+Lisan stores notes in a local SQLite database and discards the audio. On the first launch after upgrading, it imports the notes from your previous Lisan archive, including any that were waiting for a Markdown write. Your existing Markdown files remain available as earlier copies.
 
-Timestamps use the local time zone at capture, for example **NOV 24, 2026 · 11:42 AM · EST**. If a Markdown write fails, the note remains in Lisan. Settings shows the error and offers **Retry file writes**, using each pending note's original destination.
+In **Notes** or **Settings → Your notes**, choose **Export All…** to save one Markdown file with all saved notes and their timestamps, oldest first. Choose **Delete All…** and confirm to clear the notes in Lisan. Exports are independent copies.
 
 ## Text cleanup
 
@@ -138,7 +132,7 @@ Under **Settings → Post-processing**, choose **Basic · fastest** for on-devic
 
 For custom editing through OpenRouter, open **Settings → Post-processing**, enter your API key, save it to Keychain, and enable OpenRouter. Enter instructions such as “Write Lisan when I say ‘Lisa on’. Keep everything else in my words.” Each dictation sends the transcript and editing instructions to OpenRouter and its model provider. Requests use GPT-4.1 Mini and your OpenRouter credits. If the service is unavailable, Lisan falls back to local cleanup and displays the reason in Settings. Turn off OpenRouter at any time to return to offline cleanup.
 
-With streaming and OpenRouter enabled, **Settings → Dictation timing → Try an OpenRouter edit during a pause** can start cleanup before you release the shortcut. This is off by default. Enabling it can send unfinished transcript text even if you cancel, and a changed transcript can incur an extra request.
+When OpenRouter is enabled, **Settings → Post-processing → Try an OpenRouter edit during a pause** can start cleanup before you release the shortcut. This is off by default. Enabling it can send unfinished transcript text even if you cancel, and a changed transcript can incur an extra request.
 
 ## If something does not work
 
@@ -177,7 +171,7 @@ Editors that do not expose a text cursor use a normal clipboard paste. Keep the 
 
 ## Privacy and current limits
 
-Audio is held in memory, transcribed on your Mac, and discarded after dictation. Optional OpenRouter cleanup sends transcript text and editing instructions to OpenRouter and its model provider. Timing history stores durations and outcome categories locally. Cleanup preferences are saved locally. Live preview text is cleared when you finish or cancel the hold. Notes persist as text in Lisan's local archive and in the selected Markdown file. If you select a cloud-synced folder, that folder's sync service handles the file.
+Audio is held in memory, transcribed on your Mac, and discarded after dictation. Optional OpenRouter cleanup sends transcript text and editing instructions to OpenRouter and its model provider. Timing history stores durations and outcome categories locally. Cleanup preferences are saved locally. Live preview text is cleared when you finish or cancel the hold. Notes persist as text in Lisan’s local SQLite database. If you export notes to a cloud-synced folder, that folder’s sync service handles the exported file.
 
 lisan temporarily uses your clipboard to insert text, then restores its previous contents unless you or another app changed the clipboard in the meantime.
 

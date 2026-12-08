@@ -4,7 +4,7 @@ Updated December 7, 2026 · Lisan for macOS
 
 ## December 7 implementation and measurements
 
-Settings → Dictation timing now shows the latest attempt, its longest measured stage, the median and p95 for observed editor updates, and timing coverage. Match the latest attempt to compare a similar editor, recording length, cleanup route, build, and first or warm decode. The last 500 attempts stay in local preferences. History contains durations, outcome categories, signal quality and any reported cleanup charges. It excludes transcript text, audio, key material, window titles and clipboard data.
+The last 500 attempts stay in local preferences. Timing details are available in the stored records for development analysis. History contains durations, outcome categories, signal quality and any reported cleanup charges. It excludes transcript text, audio, key material, window titles and clipboard data.
 
 The acoustic endpoint uses 10 ms microphone energy windows mapped onto the host clock. Keyboard events carry their original timestamp through the listener queue. An Accessibility observer is armed before paste and backed by bounded polling. The first matching editor value is a proxy for visibility. Reconnects, gaps in input timestamps, identical-text replacements and unreadable editor values can leave an interval unknown. Notes and dispatch-only pastes have separate endpoints. The existing clipboard lifetime and focus checks still apply.
 
@@ -30,7 +30,7 @@ The background trial sent 100 matched pairs to the app’s GPT-4.1 Mini model us
 | Current default | 100 | 1.037 s | 1.436 s | $0.03808 |
 | Sort by latency | 100 | 1.169 s | 1.794 s | $0.03808 |
 
-OpenRouter cleanup was the largest measured post-release component for these inputs, even with the shorter input spending 239 ms in median default recognition. The default provider routing stays in place. For local-only use, Settings → Post-processing offers basic cleanup. With experimental streaming and OpenRouter enabled, a second opt-in permits one provisional cloud edit during a pause. The completed dictation only reuses an exact byte match of both input and instructions. A mismatched result is discarded and a second request can incur a charge. The timing panel reports whether the input matched, remote wait time, local fallback time and available charges.
+OpenRouter cleanup was the largest measured post-release component for these inputs, even with the shorter input spending 239 ms in median default recognition. The default provider routing stays in place. For local-only use, Settings → Post-processing offers basic cleanup. With OpenRouter enabled, the opt-in under Settings → Post-processing permits one provisional cloud edit during a pause. The completed dictation only reuses an exact byte match of both input and instructions. A mismatched result is discarded and a second request can incur a charge. The timing records store whether the input matched, remote wait time, local fallback time and available charges.
 
 No live editor benchmark ran during these trials. Matched end-to-end medians, p95, insertion reliability, and the benefit of provisional cleanup still require normal-use samples. Actual rendering can precede or follow the first matching Accessibility value. A 10× end-to-end improvement has not been demonstrated.
 
@@ -53,7 +53,7 @@ Lisan preloads Parakeet, but `DictationController.finish()` seals the recording 
 
 The local benchmark linked the project's release FluidAudio 0.17.7 and VoiceBarCore objects, loaded the cached v3 models offline, decoded with fresh TDT state per run, and applied BasicCleanup. The input was a synthesized sentence, preconverted to mono 16 kHz, then cropped or repeated for the other lengths. The first decode in each group was excluded from the medians. For the seven-second clip the first decode after loading took 810 ms. BasicCleanup took under 0.1 ms at the median for every length. The process returned text, but Core ML emitted a sandbox warning for the encoder. Hardware acceleration equivalence with the installed app is unverified. These figures cover recognition only and establish no editor, microphone, cloud, or end-to-end timings.
 
-The Settings timer starts inside the processing task, after capture stops. It ends after delivery, including clipboard restoration or note saving. In the paste path the first value check occurs after five 100 ms waits, and an unverifiable paste uses all ten waits. This introduces at least 500 ms into reported verified completion. Text can already be visible during that interval. The historical 2.98 s TextEdit measurement in DEVELOPMENT.md used a processing-and-insertion timer and an unknown utterance length.
+In the December 4 build, the Settings timer starts inside the processing task, after capture stops. It ends after delivery, including clipboard restoration or note saving. In the paste path the first value check occurs after five 100 ms waits, and an unverifiable paste uses all ten waits. This introduces at least 500 ms into reported verified completion. Text can already be visible during that interval. The historical 2.98 s TextEdit measurement in DEVELOPMENT.md used a processing-and-insertion timer and an unknown utterance length.
 
 ## Analytics to add
 
@@ -68,7 +68,7 @@ Use one monotonic timeline per dictation, from the audio input clock through del
 | Delivery | Mark target validation, clipboard preparation, paste dispatch, first observed expected value, and clipboard restoration. For readable targets register an Accessibility observer before dispatch, then check the value promptly with bounded polling as a fallback. Keep the existing clipboard lifetime throughout the measurement phase. |
 | User-visible endpoint | In production, use the first observed expected editor value as a labeled proxy. In a controlled editor benchmark, synchronize last voiced sample with the first rendered frame containing the final text. Calibrate the proxy with these runs. Record dispatch-only outcomes for opaque editors and measure Notes with a separate save metric. |
 
-In Settings, show the last dictation's stage breakdown, then median, p95, sample count, verified coverage, and failure/fallback rates for recent attempts. Break down by cleanup route, audio length, editor family, and first versus warm decode. Rank stages by elapsed time within individual slow traces. Stage p95 values cannot be added to obtain end-to-end p95. Keep failures, cancellations, and note fallbacks visible beside the latency percentiles so a loss of successful insertions cannot masquerade as a speedup.
+When analyzing recent attempts, use the last dictation’s stage breakdown, along with median, p95, sample count, verified coverage, and failure and fallback rates. Break down by cleanup route, audio length, editor family, and first versus warm decode. Rank stages by elapsed time within individual slow traces. Stage p95 values cannot be added to obtain end-to-end p95. Keep failures, cancellations, and note fallbacks visible beside the latency percentiles so a loss of successful insertions cannot masquerade as a speedup.
 
 ## Implementation order and decision gates
 
