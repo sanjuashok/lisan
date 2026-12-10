@@ -1,6 +1,6 @@
 # lisan developer guide
 
-For installation and everyday use, start with the [README](README.md).
+For installation and everyday use, start with the [README](README.md). The [product behavior guide](docs/product-behavior.md) describes the current user-facing contract.
 
 The app’s display name, executable, and build product are `lisan`. Internal Swift targets retain the `VoiceBar` and `VoiceBarCore` names. The production bundle identifier is `app.lisan.mac`; preview uses `app.lisan.preview`. On first launch, each identity copies the shortcut, enabled state, and cleanup preferences from its corresponding `app.voicebar.*` domain without overwriting new settings. Setup is shown again because privacy permissions and Launch at Login must be granted for the new identity. Model downloads remain in the existing shared cache.
 
@@ -8,7 +8,7 @@ The app’s display name, executable, and build product are `lisan`. Internal Sw
 
 Use an Apple Silicon Mac with Xcode 26 or later, or Command Line Tools providing Swift 6.2 or later and a macOS 26 or later SDK. The selected Xcode version may require a newer macOS than lisan itself.
 
-The production build uses FluidAudio 0.17.7 and targets macOS 14. Foundation Models cleanup is available only on macOS 26 or later when Apple Intelligence is available.
+The production build uses FluidAudio 0.17.7 and targets macOS 14. The Foundation Models SDK is a build dependency; Apple Intelligence is not a requirement for Lisan’s documented features.
 
 ```sh
 ./scripts/build-app.sh
@@ -23,24 +23,21 @@ For a distribution build, set `CODE_SIGN_IDENTITY` to an appropriate signing ide
 ## Development and verification
 
 ```sh
-./scripts/test.sh       # Core regression checks and native UI preview compilation
-./scripts/build-app.sh  # Production build with the speech engine
+./scripts/test.sh       # Core and native regression checks
+./scripts/verify.sh     # Tests, production packaging, artifact and build receipt
 ```
 
-Core checks cover physical Fn filtering, duplicate events, alternate shortcut release, cleanup preferences and length bounds, meaning preservation, UTF-16 selections, insertion verification, changed cursors, and display geometry. CI runs the checks and compiles the production app without downloading speech model weights.
+Core checks cover physical Fn filtering, duplicate events, alternate shortcut release, cleanup preferences and length bounds, meaning preservation, UTF-16 selections, insertion verification, changed cursors, and display geometry. The macOS workflow runs the same production verification without downloading speech model weights. The runner verifies the archive but does not upload it; the hosted check summary records the commit and package metadata. Locally, read `build/verified/receipt.json` and use its matching `build/verified/lisan.zip`; `build/verified/lisan-previous.zip` is the one managed rollback archive. For review, identify the commit, version, and fingerprint from the receipt and link the hosted check separately. Use the archive—not a collection of unpacked .app copies—for retained candidates. In the PR, compare Settings changes against the product behavior guide and include fictional screenshots of the missing-permissions and ready layouts. An installed macOS permission or hardware test is separate.
 
-For a UI-only preview with an older Swift 5.10 toolchain:
+To export fictional UI review images without replacing the production build:
 
 ```sh
-VOICEBAR_PREVIEW=1 ./scripts/build-app.sh
-open build/lisan.app --args --settings
-# Export the actual SwiftUI bar states:
-.build/release/lisan --export-previews build/previews
+VOICEBAR_PREVIEW=1 swift run --scratch-path build/preview-swiftpm lisan --export-previews build/review
 ```
 
 The preview uses a separate bundle identifier and cannot transcribe.
 
-The preview export also includes `brand.png`, populated and empty Notes windows in light/dark mode, `notes-settings.png`, and `saving-note.png`. Notes fixtures use an in-memory store and do not create real notes or export files. Scroll views and file controls render through an offscreen AppKit host. See [icon artwork and generation details](Resources/Branding.md) for the source image and packaging.
+The preview export also includes `brand.png`, populated and empty Notes windows in light/dark mode, `notes-settings.png`, and `saving-note.png`. The same export writes `settings-permissions.png` and `settings-ready.png` from the real Settings layout with fictional permission states. OpenRouter fields are replaced by a placeholder so custom instructions and credentials are never read for the image. Notes fixtures use an in-memory store and do not create real notes or export files. Scroll views and file controls render through an offscreen AppKit host. See [icon artwork and generation details](Resources/Branding.md) for the source image and packaging.
 
 The build and test scripts forward optional arguments to SwiftPM. In an already restricted host that cannot create SwiftPM's nested sandbox, use `--disable-sandbox`; the host's filesystem restrictions still apply. Set `CLANG_MODULE_CACHE_PATH` and `SWIFT_MODULECACHE_PATH` to writable temporary directories if the normal compiler caches are read-only.
 

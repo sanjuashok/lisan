@@ -32,12 +32,15 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     let controller: DictationController
     private var colors = MaterialPalette()
-    @State private var loginEnabled = SMAppService.mainApp.status == .enabled
+    private let fixtureMode: Bool
+    @State private var loginEnabled: Bool
     @State private var loginError: String?
 
-    init(state: AppState, controller: DictationController) {
+    init(state: AppState, controller: DictationController, fixtureMode: Bool = false) {
         self.state = state
         self.controller = controller
+        self.fixtureMode = fixtureMode
+        _loginEnabled = State(initialValue: !fixtureMode && SMAppService.mainApp.status == .enabled)
     }
 
     var body: some View {
@@ -47,30 +50,30 @@ struct SettingsView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 4)
 
-                if !state.microphoneGranted || !state.accessibilityGranted || state.needsInputMonitoring {
+                if !state.missingPermissions.isEmpty {
                     section("Permissions") {
-                        if !state.microphoneGranted {
-                            permissionRow("Microphone", subtitle: "Listen only while you hold the shortcut.", buttonTitle: "Allow / Settings") {
-                                controller.requestMicrophone()
-                            }
-                            if !state.accessibilityGranted || state.needsInputMonitoring { Divider() }
-                        }
-                        if !state.accessibilityGranted {
-                            permissionRow("Accessibility", subtitle: "Insert text at your original cursor.") {
-                                controller.requestAccessibility()
-                            }
-                            if state.needsInputMonitoring { Divider() }
-                        }
-                        if state.needsInputMonitoring {
-                            permissionRow("Input Monitoring", subtitle: "Receive shortcut keys while other apps are focused.") {
-                                controller.requestInputMonitoring()
+                        ForEach(state.missingPermissions) { permission in
+                            if permission != state.missingPermissions.first { Divider() }
+                            permissionRow(permission.title, subtitle: permission.explanation,
+                                          buttonTitle: fixtureMode ? "Open \(permission.title) Settings" : controller.permissionActionTitle(for: permission)) {
+                                controller.openPermission(permission)
                             }
                         }
-                        if !state.accessibilityGranted || state.needsInputMonitoring {
-                            Text("Listed as VoiceBar, or already enabled? Remove the old VoiceBar or lisan entry and add this installed copy of lisan, then restart. The renamed app needs its own permissions.")
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
-                            HStack {
-                                Button("Show App in Finder") { controller.revealInstalledApp() }
+                        Divider()
+                        Text("These checks are for the copy that’s running:")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(fixtureMode ? "/Applications/lisan.app" : controller.runningAppURL.path)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Text("Apply changes to this copy, not an older VoiceBar or lisan entry. This list refreshes when you return to lisan.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if state.missingPermissions.contains(.accessibility) || state.missingPermissions.contains(.inputMonitoring) {
+                            Text("If this copy isn’t listed, use the add button in that privacy pane to select it.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            Button("Show This Copy in Finder") { controller.revealInstalledApp() }
+                            if state.missingPermissions.contains(.accessibility) || state.missingPermissions.contains(.inputMonitoring) {
                                 Button("Restart lisan") { controller.restartForPermissions() }
                                     .disabled(state.restarting)
                             }
@@ -83,10 +86,6 @@ struct SettingsView: View {
 
                 section("Hold to dictate") {
                     WakeShortcutsView(shortcuts: $state.shortcuts, onRecordingChanged: controller.setShortcutRecording)
-                    if state.enabled && !state.canSuppressGlobalKeys && state.shortcuts.contains(where: { $0.keyCode != nil }) {
-                        Text("For shortcuts with a regular key, allow Accessibility and Input Monitoring in System Settings, then restart lisan.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                     if state.shortcuts.contains(.function) {
                         Text("For Fn / Globe, set “Press 🌐 key to” to “Do Nothing” in System Settings → Keyboard. Escape cancels a recording.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -95,9 +94,15 @@ struct SettingsView: View {
 
                 section("Shortcut actions") {
                     ShortcutActionSettings(store: state.shortcutActions, shortcuts: state.shortcuts)
-                    if state.enabled && !state.shortcutActions.actions.isEmpty && (state.needsInputMonitoring || !state.canSuppressGlobalKeys) {
-                        Text("For app shortcuts, enable the required keyboard permissions and restart lisan.")
+                    if state.enabled && state.missingPermissions.isEmpty &&
+                        (!state.shortcutAvailable || (state.usesRegularShortcutKeys && !state.canSuppressGlobalKeys)) {
+                        Text("The keyboard listener is not ready. Restart this copy of lisan and try again.")
                             .font(.caption).foregroundStyle(.secondary)
+                        Button("Restart lisan") { controller.restartForPermissions() }
+                            .disabled(state.restarting)
+                        if !state.permissionFeedback.isEmpty {
+                            Text(state.permissionFeedback).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -128,8 +133,13 @@ struct SettingsView: View {
                 }
 
                 section("Post-processing") {
-                    OpenRouterSettingsView(smartCleanup: $state.smartCleanup,
-                                           earlyCloudCleanup: $state.earlyCloudCleanup)
+                    if fixtureMode {
+                        Text("Basic on-device cleanup · OpenRouter off")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        OpenRouterSettingsView(smartCleanup: $state.smartCleanup,
+                                               earlyCloudCleanup: $state.earlyCloudCleanup)
+                    }
                     if let notice = state.lastCleanupNotice {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
@@ -138,7 +148,7 @@ struct SettingsView: View {
                 section {
                     Toggle("Launch at login", isOn: $loginEnabled)
                         .onChange(of: loginEnabled) { _, enabled in
-                            guard enabled != (SMAppService.mainApp.status == .enabled) else { return }
+                            guard !fixtureMode, enabled != (SMAppService.mainApp.status == .enabled) else { return }
                             do {
                                 if enabled { try SMAppService.mainApp.register() }
                                 else { try SMAppService.mainApp.unregister() }
@@ -173,8 +183,7 @@ struct SettingsView: View {
         .toggleStyle(MaterialSwitchStyle())
         .tint(colors.primary)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            controller.refreshPermissions()
-            loginEnabled = SMAppService.mainApp.status == .enabled
+            if !fixtureMode { loginEnabled = SMAppService.mainApp.status == .enabled }
         }
     }
 

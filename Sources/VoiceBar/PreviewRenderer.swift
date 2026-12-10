@@ -7,9 +7,14 @@ import VoiceBarCore
 @MainActor
 enum PreviewRenderer {
     static func export(to directory: URL) throws {
+        let suite = "app.lisan.settings-review.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            throw VoiceBarError("Could not isolate preview preferences.")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, phase) in [("idle", BarPhase.idle), ("listening", .listening), ("processing", .processing), ("complete", .complete)] {
-            let state = AppState(notes: NoteStore(previewNotes: []))
+            let state = AppState(notes: NoteStore(previewNotes: []), defaults: defaults)
             state.phase = phase
             state.canChooseNote = phase == .listening
             state.amplitude = 0.72
@@ -42,13 +47,32 @@ enum PreviewRenderer {
                 try render(preview, name: "notes\(empty ? "-empty" : "")\(dark ? "-dark" : "")", to: directory)
             }
         }
-        let noteState = AppState(notes: NoteStore(previewNotes: []))
+        let noteState = AppState(notes: NoteStore(previewNotes: []), defaults: defaults)
         noteState.phase = .processing
         noteState.savingAsNote = true
         try render(VoiceBarView(state: noteState).frame(width: 360, height: 90)
             .background(Color(red: 0.92, green: 0.94, blue: 0.91)), name: "saving-note", to: directory)
 
         try render(NoteSettingsPreview(store: NoteStore(previewNotes: [])), name: "notes-settings", to: directory)
+
+        for ready in [false, true] {
+            let state = AppState(notes: NoteStore(previewNotes: []), defaults: defaults)
+            state.microphoneGranted = ready
+            state.accessibilityGranted = ready
+            state.inputMonitoringGranted = ready
+            state.shortcutAvailable = ready
+            state.canSuppressGlobalKeys = ready
+            state.modelsReady = ready
+            let controller = DictationController(state: state, connectToSystem: false)
+            let preview = HStack(spacing: 0) {
+                LisanSidebar(selection: .constant(.settings))
+                SettingsView(state: state, controller: controller, fixtureMode: true)
+            }
+            .frame(width: 860, height: ready ? 1020 : 1460)
+            .environment(\.colorScheme, .light)
+            .allowsHitTesting(false)
+            try render(preview, name: ready ? "settings-ready" : "settings-permissions", to: directory)
+        }
 
         let brandPreview = VStack(alignment: .leading, spacing: 24) {
             MaterialBrandMark(size: 64)

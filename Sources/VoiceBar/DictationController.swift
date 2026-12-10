@@ -27,23 +27,35 @@ final class DictationController {
     private var capturedAt = Date()
     private var captureTimeZone = TimeZone.current
     private var microphoneError: VoiceBarError?
+    private var diagnostic: DictationDiagnostic?
+    private var diagnosticNoteDestination = DictationDiagnostic.Destination.noEditableField
+
+    var diagnosticReport: String { diagnostic?.report ?? DictationDiagnostic.noAttempt }
     private let shortcutLog = Logger(subsystem: "app.lisan.mac", category: "Shortcuts")
     private var listenerHealthTimer: Timer?
     private var observers: [NSObjectProtocol] = []
 
-    init(state: AppState) {
+    init(state: AppState, connectToSystem: Bool = true) {
         self.state = state
         bar = FloatingBar(state: state)
+        // Offscreen Settings review must not configure the actual Mac.
+        guard connectToSystem else { return }
         bar.onSaveAsNote = { [weak self] in self?.chooseNote() }
         recorder.onConnecting = { [weak self] in
             guard let self, self.state.phase == .listening else { return }
             self.capturingTiming?.reconnected = true
+            self.diagnostic?.microphone = .reconnecting
             self.state.liveTranscript = ""
             self.state.amplitude = 0
             self.state.phase = .connecting
         }
         recorder.onReady = { [weak self] in
             guard let self, self.state.phase == .connecting else { return }
+            if self.diagnostic?.microphone == .reconnecting {
+                self.diagnostic?.microphone = .recovered
+            } else {
+                self.diagnostic?.microphone = .ready
+            }
             self.state.phase = .listening
         }
         recorder.onAmplitude = { [weak self] amplitude in
@@ -54,6 +66,7 @@ final class DictationController {
         recorder.onUnavailable = { [weak self] error in
             guard let self, self.state.phase == .connecting else { return }
             self.microphoneError = error
+            self.diagnostic?.microphone = .unavailable
             self.state.phase = .microphoneInterrupted
         }
         keyboard.onHold = { [weak self] held, _ in
@@ -85,6 +98,12 @@ final class DictationController {
         }.store(in: &subscriptions)
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.bar.position(on: NSScreen.main) }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.state.phase.isCapturing, self.state.phase != .processing else { return }
+                self.refreshPermissions()
+            }
         })
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -145,44 +164,42 @@ final class DictationController {
         }
         state.canSuppressGlobalKeys = keyboard.canSuppressGlobalKeys
     }
-    func requestMicrophone() {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
-            openPrivacySettings("Privacy_Microphone", name: "Microphone")
+    var runningAppURL: URL { Bundle.main.bundleURL }
+
+    func permissionActionTitle(for permission: LisanPermission) -> String {
+        if permission == .microphone && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            return "Request Microphone Access"
+        }
+        return "Open \(permission.title) Settings"
+    }
+
+    func openPermission(_ permission: LisanPermission) {
+        state.permissionFeedback = ""
+        guard permission == .microphone,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
+            openPrivacySettings(permission)
             return
         }
+
+        // The initial microphone prompt must be initiated by the running app.
+        // macOS presents and controls it; do not grant or change consent here.
         Task {
             let granted = await AVCaptureDevice.requestAccess(for: .audio)
-            state.microphoneGranted = granted
-            if !granted { openPrivacySettings("Privacy_Microphone", name: "Microphone") }
-            else {
-                state.permissionFeedback = ""
-                refreshPermissions(reconnect: true)
+            refreshPermissions()
+            if !granted {
+                state.permissionFeedback = "Microphone access is still off. Choose Open Microphone Settings to change it."
             }
         }
     }
-    func requestAccessibility() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        openPrivacySettings("Privacy_Accessibility", name: "Accessibility (Device Control and Data Access on newer macOS versions)")
-    }
-    func requestInputMonitoring() {
-        _ = CGRequestListenEventAccess()
-        // macOS may decline to show a second request. Always provide a route
-        // to the actual controls instead of silently ignoring a false result.
-        openPrivacySettings("Privacy_ListenEvent", name: "Input Monitoring")
-    }
 
-    private func openPrivacySettings(_ pane: String, name: String) {
-        refreshPermissions()
-        state.permissionFeedback = ""
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!
-        if !NSWorkspace.shared.open(url) {
-            state.permissionFeedback = "Could not open System Settings. Open it manually, choose Privacy & Security → \(name), and enable lisan."
+    private func openPrivacySettings(_ permission: LisanPermission) {
+        if !NSWorkspace.shared.open(permission.settingsURL) {
+            state.permissionFeedback = "Open System Settings manually and choose Privacy & Security → \(permission.title)."
         }
     }
 
     func revealInstalledApp() {
-        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        NSWorkspace.shared.activateFileViewerSelecting([runningAppURL])
     }
 
     func restartForPermissions() {
@@ -233,6 +250,8 @@ final class DictationController {
 
     private func begin() {
         guard state.enabled, !state.phase.isCapturing, state.phase != .processing else { return }
+        diagnostic = DictationDiagnostic()
+        diagnosticNoteDestination = .noEditableField
         feedbackTask?.cancel()
         state.liveTranscript = ""
         state.savingAsNote = false
@@ -241,12 +260,14 @@ final class DictationController {
         state.shortcutTestActive = true
         #endif
         if state.shortcutTestActive {
+            diagnostic?.outcome = .shortcutTest
             bar.position(on: NSScreen.main)
             state.phase = .listening
             state.amplitude = 0
             return
         }
         guard state.modelsReady else {
+            diagnostic?.outcome = .failed(.speechModel)
             if state.preparing {
                 showError("The speech model is loading. Hold the shortcut again when it’s ready.",
                           barLabel: "Speech model is loading")
@@ -260,6 +281,7 @@ final class DictationController {
         capturingTiming?.streamingRequested = true
         capturingTiming?.firstDecode = !hasDecoded
         capturingTiming?.requestedCleanup = OpenRouterPreferences.activeInstructions() != nil ? .openRouter : state.smartCleanup ? .apple : .basic
+        var startingStage = DictationDiagnostic.Stage.destinationCheck
         do {
             target = try insertion.capture(shortcut: state.activeShortcut ?? state.shortcut)
             state.savingAsNote = target == nil
@@ -288,12 +310,16 @@ final class DictationController {
             }
             live = channel
             liveTask = Task { [speech] in try await speech.stream(channel) }
+            startingStage = .microphone
+            diagnostic?.microphone = .connecting
             try recorder.start(live: channel)
             limitTask = Task {
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
                 if !Task.isCancelled { finish() }
             }
         } catch {
+            if startingStage == .microphone { diagnostic?.microphone = .unavailable }
+            diagnostic?.outcome = .failed(startingStage)
             target = nil
             state.canChooseNote = false
             recorder.cancel()
@@ -314,6 +340,7 @@ final class DictationController {
 
     private func chooseNote() {
         guard state.phase.isCapturing, state.canChooseNote else { return }
+        diagnosticNoteDestination = .noteChosen
         state.savingAsNote = true
         capturingTiming?.noteRequested = true
         target?.activity.stop()
@@ -332,7 +359,12 @@ final class DictationController {
         let handler = HostClock.now
         let release = eventTime ?? handler
         limitTask?.cancel()
-        guard let audio = recorder.stop() else { cancel(); return }
+        guard let audio = recorder.stop() else {
+            diagnostic?.microphone = .unavailable
+            diagnostic?.outcome = .failed(.microphone)
+            cancel()
+            return
+        }
         let sealed = HostClock.now
         var timing = capturingTiming ?? DictationTiming()
         capturingTiming = nil
@@ -370,6 +402,8 @@ final class DictationController {
             early?.task.cancel()
             earlyEdit = nil
             timing.outcome = microphoneError == nil ? .silence : .failed
+            let wasConnecting = diagnostic?.microphone == .connecting || diagnostic?.microphone == .reconnecting
+            diagnostic?.outcome = microphoneError != nil || wasConnecting ? .failed(.microphone) : .noSpeech
             state.timingHistory.append(timing)
             if let microphoneError { showError(microphoneError) }
             else {
@@ -384,6 +418,7 @@ final class DictationController {
         let intelligent = state.smartCleanup
         let cleanupInstructions = state.cleanupInstructions
         processingTask = Task {
+            var stage = DictationDiagnostic.Stage.transcription
             defer {
                 if Task.isCancelled { timing.outcome = .cancelled }
                 stream?.cancel()
@@ -396,8 +431,12 @@ final class DictationController {
             }
             do {
                 try Task.checkCancellation()
+                diagnostic?.transcription = .running
                 let raw = try await recognize(audio, stream: stream, sealed: sealed, timing: &timing)
                 try Task.checkCancellation()
+                guard sessionID == id else { return }
+                diagnostic?.transcription = .finished
+                stage = .cleanup
                 let remote = OpenRouterPreferences.activeInstructions()
                 let allowedEarly = state.earlyCloudCleanup ? early : nil
                 if allowedEarly == nil { early?.task.cancel() }
@@ -421,6 +460,8 @@ final class DictationController {
                 var noteStart: Double?
                 let delivery = try await state.notes.deliver(note, insert: {
                     guard !saveAsNote, let target else { return nil }
+                    stage = .editor
+                    diagnostic?.destination = .editor
                     let prepare = HostClock.now
                     return try await insertion.insert(cleaned, into: target, onObserved: { [weak self] in
                         guard let self, self.sessionID == id else { return }
@@ -434,6 +475,12 @@ final class DictationController {
                         timing.clipboardLifetime = DictationTiming.interval(paste.dispatch, paste.clipboardFinished)
                     }
                 }, willSave: {
+                    stage = .noteWrite
+                    if self.diagnostic?.destination == .editor {
+                        self.diagnostic?.destination = .noteFallback
+                    } else {
+                        self.diagnostic?.destination = self.diagnosticNoteDestination
+                    }
                     noteStart = HostClock.now
                     self.state.savingAsNote = true
                 })
@@ -442,9 +489,11 @@ final class DictationController {
                 switch delivery {
                 case .inserted(let result):
                     timing.outcome = result == .inserted ? .verified : .dispatched
+                    diagnostic?.outcome = result == .inserted ? .inserted : .pasteSent
                     showInsertionResult(result, microphoneError: microphoneError)
                 case .saved:
                     timing.outcome = saveAsNote ? .note : .noteFallback
+                    diagnostic?.outcome = .noteSaved
                     timing.releaseToNote = DictationTiming.interval(release, finished)
                     timing.noteWrite = DictationTiming.interval(noteStart, finished)
                     state.completionLabel = microphoneError == nil ? "Note saved" : "Partial note saved"
@@ -454,6 +503,7 @@ final class DictationController {
             } catch is CancellationError { /* A cancelled session must never insert text. */ }
             catch {
                 guard sessionID == id, !Task.isCancelled else { return }
+                diagnostic?.outcome = .failed(stage)
                 showError(error)
             }
         }
@@ -497,6 +547,7 @@ final class DictationController {
     }
 
     func cancel() {
+        diagnostic?.cancelIfInProgress()
         state.liveTranscript = ""
         if var record = capturingTiming {
             record.outcome = .cancelled

@@ -11,8 +11,6 @@ enum VoiceBarApp {
         if CommandLine.arguments.contains("--check-microphone") {
             exit(checkMicrophone() ? 0 : 1)
         }
-        // Migrate before AppDelegate constructs AppState and reads preferences.
-        AppPreferencesMigration.migrate(bundleIdentifier: Bundle.main.bundleIdentifier)
         let app = NSApplication.shared
         #if VOICEBAR_PREVIEW
         if let index = CommandLine.arguments.firstIndex(of: "--export-previews"), CommandLine.arguments.indices.contains(index + 1) {
@@ -21,6 +19,8 @@ enum VoiceBarApp {
             return
         }
         #endif
+        // Migrate before AppDelegate constructs AppState and reads preferences.
+        AppPreferencesMigration.migrate(bundleIdentifier: Bundle.main.bundleIdentifier)
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -106,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         enabled.state = state.enabled ? .on : .off
         add("Notes", action: #selector(showNotes), key: "1", to: menu)
         add("Settings…", action: #selector(showSettings), key: ",", to: menu)
+        add("Copy Diagnostic Report", action: #selector(copyDiagnosticReport), to: menu)
         menu.addItem(.separator())
         add("Quit lisan", action: #selector(quit), key: "q", to: menu)
     }
@@ -119,5 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEnabled() { state.enabled.toggle() }
     @objc private func showSettings() { settings.show(state: state, controller: controller) }
     @objc private func showNotes() { settings.show(state: state, controller: controller, tab: .notes) }
+    @objc private func copyDiagnosticReport() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(controller.diagnosticReport, forType: .string)
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 }

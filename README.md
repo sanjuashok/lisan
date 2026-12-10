@@ -85,7 +85,7 @@ Open **lisan menu → Settings…**. If access is missing, the **Permissions** s
 | **Accessibility** | To put the finished text into your current text field. On newer macOS versions, this page may be called **Device Control and Data Access**. |
 | **Input Monitoring**, if requested | To detect the shortcut while you are using another app. |
 
-Use the buttons in lisan Settings to open the relevant macOS settings. Turn on **lisan** in each requested list, then quit and reopen lisan if needed. Settings checks permissions when it opens and when you return from another app. Permission prompts disappear once access is allowed.
+Lisan lists only the access still needed. Use the button beside each permission to open the relevant macOS prompt or settings, and grant access to the copy of Lisan you’re running from Applications. Lisan checks again when you return. If keyboard access is still unavailable, follow the restart guidance in the permissions panel.
 
 ### Download the speech model
 
@@ -173,10 +173,12 @@ Editors that do not expose a text cursor use a normal clipboard paste. Keep the 
 
 Audio is held in memory, transcribed on your Mac, and discarded after dictation. Optional OpenRouter cleanup sends transcript text and editing instructions to OpenRouter and its model provider. Timing history stores durations and outcome categories locally. Cleanup preferences are saved locally. Live preview text is cleared when you finish or cancel the hold. Notes persist as text in Lisan’s local SQLite database. If you export notes to a cloud-synced folder, that folder’s sync service handles the exported file.
 
+For help with a failed dictation, choose **Copy Diagnostic Report** from the lisan menu. It copies the stages of the last attempt, not your audio or text. Nothing is sent automatically.
+
 lisan temporarily uses your clipboard to insert text, then restores its previous contents unless you or another app changed the clipboard in the meantime.
 
 TextEdit is a baseline for testing dictation. Compatibility and latency vary by editor, microphone, and cleanup mode.
 
 ## For contributors
 
-See the [developer guide](DEVELOPMENT.md) for build details, automated checks, architecture, and performance targets.
+See the [product behavior guide](docs/product-behavior.md) for what changes must preserve and the [developer guide](DEVELOPMENT.md) for build and test commands.

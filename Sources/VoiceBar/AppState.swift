@@ -5,31 +5,42 @@ import VoiceBarCore
 @MainActor
 final class AppState: ObservableObject {
     let notes: NoteStore
-    let shortcutActions = ShortcutActionStore()
+    let shortcutActions: ShortcutActionStore
+    private let defaults: UserDefaults
     @Published var selectedTab: AppTab = .notes
     @Published var savingAsNote = false
     @Published var canChooseNote = false
 
-    init(notes: NoteStore? = nil) { self.notes = notes ?? NoteStore() }
+    init(notes: NoteStore? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.notes = notes ?? NoteStore()
+        shortcutActions = ShortcutActionStore(defaults: defaults)
+        timingHistory = TimingHistory(defaults: defaults)
+        enabled = defaults.object(forKey: "enabled") as? Bool ?? true
+        shortcuts = WakeShortcut.load(from: defaults)
+        smartCleanup = defaults.object(forKey: "smartCleanup") as? Bool ?? true
+        cleanupInstructions = defaults.string(forKey: "cleanupInstructions") ?? ""
+        earlyCloudCleanup = defaults.bool(forKey: "earlyCloudCleanup")
+    }
 
     @Published var phase: BarPhase = .idle
     @Published var liveTranscript = ""
     @Published var amplitude: Double = 0
-    @Published var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(enabled, forKey: "enabled") }
+    @Published var enabled: Bool {
+        didSet { defaults.set(enabled, forKey: "enabled") }
     }
-    @Published var shortcuts = WakeShortcut.load() {
-        didSet { WakeShortcut.save(shortcuts) }
+    @Published var shortcuts: [WakeShortcut] {
+        didSet { WakeShortcut.save(shortcuts, to: defaults) }
     }
     var shortcut: WakeShortcut { shortcuts.first ?? .function }
     @Published var activeShortcut: WakeShortcut?
     @Published var canSuppressGlobalKeys = false
     @Published var lastCleanupNotice: String?
-    @Published var smartCleanup = UserDefaults.standard.object(forKey: "smartCleanup") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(smartCleanup, forKey: "smartCleanup") }
+    @Published var smartCleanup: Bool {
+        didSet { defaults.set(smartCleanup, forKey: "smartCleanup") }
     }
-    @Published var cleanupInstructions = UserDefaults.standard.string(forKey: "cleanupInstructions") ?? "" {
-        didSet { UserDefaults.standard.set(cleanupInstructions, forKey: "cleanupInstructions") }
+    @Published var cleanupInstructions: String {
+        didSet { defaults.set(cleanupInstructions, forKey: "cleanupInstructions") }
     }
     @Published var modelsReady = false
     @Published var preparing = false
@@ -42,16 +53,22 @@ final class AppState: ObservableObject {
     @Published var restarting = false
     @Published var shortcutAvailable = false
     @Published var shortcutTestActive = false
-    @Published var earlyCloudCleanup = UserDefaults.standard.bool(forKey: "earlyCloudCleanup") {
-        didSet { UserDefaults.standard.set(earlyCloudCleanup, forKey: "earlyCloudCleanup") }
+    @Published var earlyCloudCleanup: Bool {
+        didSet { defaults.set(earlyCloudCleanup, forKey: "earlyCloudCleanup") }
     }
     @Published var editorConfirmed = false
-    let timingHistory = TimingHistory()
+    let timingHistory: TimingHistory
     @Published var completionLabel = "Inserted"
     @Published var failureLabel = ""
 
     var usesRegularShortcutKeys: Bool {
         !shortcutActions.actions.isEmpty || shortcuts.contains { $0.keyCode != nil }
+    }
+
+    var missingPermissions: [LisanPermission] {
+        LisanPermission.missing(microphoneGranted: microphoneGranted,
+                                accessibilityGranted: accessibilityGranted,
+                                needsInputMonitoring: needsInputMonitoring)
     }
 
     var needsInputMonitoring: Bool {

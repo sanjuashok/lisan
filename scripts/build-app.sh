@@ -27,7 +27,7 @@ fi
 ./scripts/test.sh "$@"
 swift build "$@" -c "$configuration" --product lisan
 binary_dir="$(swift build "$@" -c "$configuration" --show-bin-path)"
-output="$(pwd)/build"
+output="${LISAN_BUILD_OUTPUT:-$(pwd)/build}"
 mkdir -p "$output"
 stage="$(mktemp -d "$output/.lisan-stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -62,6 +62,7 @@ fi
 codesign --force --sign "${CODE_SIGN_IDENTITY:--}" --options runtime \
     --entitlements Resources/VoiceBar.entitlements "$app"
 codesign --verify --strict "$app"
+[[ "$(/usr/libexec/PlistBuddy -c "Print :LisanBuildID" "$app/Contents/Info.plist")" == "$binary_hash" ]]
 
 # Publish the signed directory in one operation, including on repeated builds.
 # After a swap the exit trap removes the previous bundle from staging.
